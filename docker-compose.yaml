@@ -6,7 +6,7 @@ services:
       - TZ=KST
     container_name: Squad-Proxy
     ports:
-      - 13128:3128
+      - 3128:3128
     volumes:
       - ./squid.conf:/etc/squid/squid.conf
       #- ./domains.list:/etc/squid/domains.txt
