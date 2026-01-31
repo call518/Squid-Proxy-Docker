@@ -12,7 +12,9 @@ services:
       #- ./ips.list:/etc/squid/ips.txt
       - ./data:/var/spool/squid
       - ./logs:/var/log/squid
-    restart: always
+    #restart: always
+    restart: unless-stopped
+
 volumes:
   squid-data:
     name: squid-data
