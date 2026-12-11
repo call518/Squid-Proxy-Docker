@@ -1,0 +1,9 @@
+# Server names that are NEVER decrypted (spliced: passed through as a TLS
+# tunnel, not cached), when SSL_BUMP_MODE is splice or bump (ignored when
+# off). Takes precedence over ssl-bump-domains.list. One entry per line.
+# A leading dot matches the domain and all of its subdomains.
+#
+# Add sites that use certificate pinning or must stay end-to-end encrypted
+# (e.g. banking). Examples:
+#.example-bank.com
+#.example-pinned-app.com

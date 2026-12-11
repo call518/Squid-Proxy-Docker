@@ -1,0 +1,9 @@
+# Server names that are ALWAYS decrypted (bumped) and therefore cacheable,
+# when SSL_BUMP_MODE is splice or bump (ignored when off). One entry per line.
+# A leading dot matches the domain and all of its subdomains.
+#
+# Examples:
+#.archive.ubuntu.com
+#.security.ubuntu.com
+#pypi.org
+#files.pythonhosted.org

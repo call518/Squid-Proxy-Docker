@@ -1,0 +1,58 @@
+#!/bin/sh
+# Container start script: selects the SSL-Bump mode, then runs Squid in foreground.
+#
+# Environment:
+#   SSL_BUMP_MODE  off    = plain proxy: HTTP cached, HTTPS passed through
+#                           (not decrypted, not cached). No CA needed.
+#                  splice = decrypt (and cache) only ssl-bump-domains.list
+#                  bump   = decrypt (and cache) everything except
+#                           ssl-splice-domains.list
+#                  splice/bump need the CA in /etc/squid/certs (./generate-ca.sh).
+#                  Default: off
+set -eu
+
+SSL_BUMP_MODE="${SSL_BUMP_MODE:-off}"
+CA_CERT=/etc/squid/certs/squid-ca.crt
+CA_KEY=/etc/squid/certs/squid-ca.key
+STATE_DIR=/var/lib/squid
+SSL_DB="${STATE_DIR}/ssl_db"
+MODE_CONF=/etc/squid/mode.conf
+
+mkdir -p "${STATE_DIR}"
+
+case "${SSL_BUMP_MODE}" in
+    off)
+        # Squid requires a certificate on the intercept https_port even though
+        # every connection is spliced; it is never presented to clients.
+        openssl req -x509 -new -nodes -newkey rsa:2048 -days 3653 \
+            -subj "/CN=Squid splice-only placeholder" \
+            -keyout "${STATE_DIR}/placeholder.key" \
+            -out "${STATE_DIR}/placeholder.crt" 2>/dev/null
+        echo "include /etc/squid/modes/off.conf" > "${MODE_CONF}"
+        ;;
+    splice|bump)
+        for f in "${CA_CERT}" "${CA_KEY}"; do
+            if [ ! -r "${f}" ]; then
+                echo "ERROR: ${f} not found. SSL_BUMP_MODE=${SSL_BUMP_MODE} needs the CA: run ./generate-ca.sh on the host first." >&2
+                exit 1
+            fi
+        done
+        # Per-site certificates are signed by the current CA, so rebuild the
+        # certificate DB on every start (cheap) instead of keeping stale entries.
+        rm -rf "${SSL_DB}"
+        /usr/lib/squid/security_file_certgen -c -s "${SSL_DB}" -M 16MB
+        printf '%s\n' "include /etc/squid/modes/ssl-bump.conf" \
+            "ssl_bump ${SSL_BUMP_MODE} all" > "${MODE_CONF}"
+        ;;
+    *)
+        echo "ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump' (got '${SSL_BUMP_MODE}')." >&2
+        exit 1
+        ;;
+esac
+echo "SSL_BUMP_MODE: ${SSL_BUMP_MODE}"
+
+mkdir -p /var/spool/squid /var/log/squid /run/squid
+chown -R proxy:proxy /var/spool/squid /var/log/squid /run/squid "${STATE_DIR}"
+
+/usr/sbin/squid-openssl -N -z
+exec /usr/sbin/squid-openssl -N -d 1

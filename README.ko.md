@@ -1,0 +1,427 @@
+# Squid 캐시 프록시 (Docker)
+
+[English](README.md)
+
+Squid 7(`squid-openssl`) 기반의 자체 호스팅 캐시 프록시이며, Docker Compose로 실행합니다.
+
+- **기본 사용**은 바로 시작할 수 있습니다. HTTP는 캐시하고, HTTPS는 그대로 통과시킵니다. 관리할 인증서가 없습니다.
+- **고급 사용(선택)**: Squid의 **SSL-Bump**로 HTTPS를 복호화해서 HTTPS도 캐시할 수 있습니다. 이 경우 클라이언트가 신뢰하는 로컬 CA가 필요합니다.
+
+## 목차
+
+- [특징](#특징)
+- [모드 한눈에 보기](#모드-한눈에-보기)
+- [요구 사항](#요구-사항)
+- [저장소 파일](#저장소-파일)
+- [빠른 시작 (기본 모드)](#빠른-시작-기본-모드)
+- [클라이언트 프록시 설정](#클라이언트-프록시-설정)
+- [투명 방식 (Intercept)](#투명-방식-intercept)
+- [포트](#포트)
+- [비표준 포트를 쓰는 사이트](#비표준-포트를-쓰는-사이트)
+- [고급: HTTPS 캐시 (SSL-Bump)](#고급-https-캐시-ssl-bump)
+- [운영](#운영)
+- [테스트](#테스트)
+- [문제 해결](#문제-해결)
+- [보안 주의 사항](#보안-주의-사항)
+- [제약 사항](#제약-사항)
+
+## 특징
+
+- **캐시 프록시**: 메모리 캐시 2 GB, 디스크 캐시 10 GB, 객체당 최대 512 MB.
+- **바로 실행 가능**: 기본 모드는 CA도, 클라이언트 쪽 인증서 설정도 필요 없습니다.
+- **선택 기능: HTTPS 캐시 (SSL-Bump)**
+  - 설정 하나(`SSL_BUMP_MODE`)로 켭니다.
+  - 도메인 목록으로 복호화할 사이트를 정합니다.
+  - 원 서버 인증서 검증은 유지됩니다. 인증서가 잘못된 HTTPS 사이트는 거부합니다(HTTP 503).
+- **두 가지 클라이언트 방식**. 같은 설정과 같은 포트 번호를 사용합니다.
+  - **명시적 프록시**: 클라이언트에 `host:13128`을 프록시로 지정합니다.
+  - **투명(intercept)**: iptables가 TCP 80/443을 Squid로 돌리므로 클라이언트에 프록시 설정이 필요 없습니다.
+- **사설망에서만 접근 허용**: RFC 1918, CGNAT, 링크 로컬, localhost.
+
+## 모드 한눈에 보기
+
+HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
+
+| `SSL_BUMP_MODE` | HTTP | HTTPS | CA 필요 | 대상 |
+|---|---|---|---|---|
+| **`off`** (기본값) | 캐시 | 통과 (복호화·캐시 안 함) | 아니요 | 모든 사용자. 여기서 시작하세요. |
+| `splice` | 캐시 | `ssl-bump-domains.list`의 사이트만 복호화·캐시 | 예 | 고급: 정해진 몇몇 HTTPS 사이트만 캐시 |
+| `bump` | 캐시 | `ssl-splice-domains.list`를 뺀 모든 사이트 복호화·캐시 | 예 | 고급: HTTPS를 최대한 캐시 |
+
+클라이언트 방식(명시적/투명)은 `SSL_BUMP_MODE`와 독립적입니다. 어떤 조합이든 동작합니다.
+
+## 요구 사항
+
+| 위치 | 내용 |
+|---|---|
+| 프록시 호스트 | Docker Engine과 Docker Compose v2. Docker 29.10.1, Compose 5.8.1에서 테스트했습니다. 투명 방식 override 파일이 `!reset` 병합 태그를 씁니다. 이전 버전에는 이 태그와 관련된 병합 버그가 있으므로 Compose 2.24.4 이상을 권장합니다. |
+| 프록시 호스트 (투명 방식만) | Linux 호스트, root 권한, `iptables`. 다른 장비의 트래픽까지 가로채려면 이 호스트가 그 장비들의 게이트웨이여야 하고, IP 포워딩이 켜져 있어야 합니다. |
+| 프록시 호스트 (SSL-Bump만) | `bash`, `openssl` (`generate-ca.sh` 실행용) |
+| 각 클라이언트 (SSL-Bump만) | `certs/squid-ca.crt` 신뢰 등록 |
+
+## 저장소 파일
+
+| 파일 | 용도 |
+|---|---|
+| `docker-compose.yaml` | 기본 서비스 정의입니다. 명시적 프록시 방식이며 포트는 `13128:13128`이고, `SSL_BUMP_MODE`를 설정합니다. |
+| `docker-compose.intercept.yaml` | 투명 방식을 켜는 override 파일입니다. 컨테이너를 host 네트워크로 전환합니다. |
+| `squid.conf` | 공통 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. |
+| `modes/off.conf` | `SSL_BUMP_MODE=off`용 포트와 규칙 |
+| `modes/ssl-bump.conf` | `SSL_BUMP_MODE=splice`/`bump`용 포트와 SSL-Bump 규칙 |
+| `entrypoint.sh` | 컨테이너 시작 스크립트입니다. `SSL_BUMP_MODE` 값을 확인하고, 모드 파일을 고르고, 인증서를 준비한 뒤 Squid를 실행합니다. |
+| `iptables-intercept.example.sh` | 투명 방식용 NAT 규칙 예시입니다. **자동으로 적용되지 않습니다.** |
+| `generate-ca.sh` | SSL-Bump: `certs/`에 로컬 CA를 만듭니다. 기존 CA는 덮어쓰지 않습니다. |
+| `ssl-bump-domains.list` | SSL-Bump: **항상 복호화**할 사이트 |
+| `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
+| `certs/` | SSL-Bump: CA 인증서와 키 (git 제외) |
+| `data/` | 디스크 캐시 (git 제외) |
+| `logs/` | `access.log`, `cache.log` (git 제외) |
+| `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
+| `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
+| `domains.list`, `ips.list`, `domains.txt` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
+
+## 빠른 시작 (기본 모드)
+
+프록시 호스트의 저장소 디렉터리에서 실행합니다. CA나 인증서 설정은 필요 없습니다.
+
+**1. 프록시 시작**
+
+```bash
+docker compose up -d
+docker logs Squad-Proxy 2>&1 | grep -E "SSL_BUMP_MODE|Accepting HTTP Socket"
+```
+
+기대 출력:
+
+```
+SSL_BUMP_MODE: off
+... Accepting HTTP Socket connections at ... local=0.0.0.0:13128 ...
+```
+
+**2. 확인**
+
+```bash
+# HTTP: 두 번째 요청은 캐시에서 응답
+for i in 1 2; do curl -s -o /dev/null -w "%{http_code}\n" -x http://127.0.0.1:13128 http://deb.debian.org/debian/README; done
+# HTTPS: 사이트의 원래 인증서 그대로 통과
+curl -s -o /dev/null -w "%{http_code}\n" -x http://127.0.0.1:13128 https://example.com/
+tail -n 3 logs/access.log
+```
+
+로그에서 첫 번째 HTTP 요청은 `TCP_MISS`, 두 번째는 `TCP_MEM_HIT`, HTTPS 요청은 `CONNECT ... TCP_TUNNEL`로 기록됩니다.
+
+**3. 클라이언트에 `PROXY_HOST:13128` 지정**
+
+[클라이언트 프록시 설정](#클라이언트-프록시-설정)을 참고하세요. 클라이언트 설정 없이 쓰고 싶다면 [투명 방식](#투명-방식-intercept)을 참고하세요.
+
+기본 사용은 여기까지입니다. HTTPS도 캐시하려면 [고급: HTTPS 캐시 (SSL-Bump)](#고급-https-캐시-ssl-bump)로 이어서 진행하세요.
+
+## 클라이언트 프록시 설정
+
+명시적 방식에만 해당합니다. 투명 방식에서는 클라이언트에 프록시 설정이 필요 없습니다. `PROXY_HOST`는 프록시 호스트 주소로 바꿉니다.
+
+**셸 및 대부분의 CLI 도구:**
+
+```bash
+export http_proxy=http://PROXY_HOST:13128
+export https_proxy=http://PROXY_HOST:13128   # 여기서도 스킴은 http://
+export no_proxy=localhost,127.0.0.1
+```
+
+**apt** (`/etc/apt/apt.conf.d/95proxy`):
+
+```
+Acquire::http::Proxy "http://PROXY_HOST:13128";
+Acquire::https::Proxy "http://PROXY_HOST:13128";
+```
+
+**dnf / yum** (`/etc/dnf/dnf.conf` 또는 `/etc/yum.conf`의 `[main]` 아래):
+
+```
+proxy=http://PROXY_HOST:13128
+```
+
+**브라우저:** HTTP 프록시를 `PROXY_HOST`, 포트 `13128`로 지정하고, HTTPS에도 같은 프록시를 쓰도록 설정합니다.
+
+## 투명 방식 (Intercept)
+
+투명 방식에서는 클라이언트가 평소처럼 접속하고, iptables가 TCP 80/443을 Squid로 돌립니다.
+모든 `SSL_BUMP_MODE`에서 동작합니다. `off`에서는 가로챈 HTTPS를 그대로 통과시킵니다. 13128 포트의 명시적 방식도 동시에 계속 쓸 수 있습니다.
+
+**host 네트워크를 쓰는 이유:** 리디렉트된 트래픽을 처리하려면 Squid가 커널의 NAT 테이블에서 원래 목적지를 조회해야 합니다. 이 조회는 Squid가 iptables 규칙과 같은 네트워크 네임스페이스에 있을 때만 됩니다. 그래서 이 방식은 컨테이너를 `network_mode: host`로 실행합니다.
+
+host 네트워크에서는 Docker 포트 매핑(`ports:`/`-p`)이 적용되지 않습니다. Squid가 설정에 적힌 포트로 호스트에서 직접 수신합니다. 컨테이너 안팎의 포트 번호를 같게 둔 이유가 이것입니다.
+
+**1. 투명 방식으로 시작** (같은 서비스이므로 명시적 방식 컨테이너를 대체합니다):
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.intercept.yaml up -d
+docker inspect -f '{{.HostConfig.NetworkMode}}' Squad-Proxy     # → host
+```
+
+**2. NAT 규칙을 검토한 뒤 프록시 호스트에서 root로 적용:**
+
+```bash
+# 이 호스트 자신의 트래픽만 리디렉트:
+sudo ./iptables-intercept.example.sh
+
+# 이 호스트를 게이트웨이로 쓰는 클라이언트도 리디렉트 (eth1 = LAN 쪽 인터페이스):
+sudo LAN_IF=eth1 ./iptables-intercept.example.sh
+```
+
+스크립트는 세 가지를 합니다.
+- TCP 80 → 13129, TCP 443 → 13130으로 리디렉트합니다.
+- Squid 자신이 내보내는 트래픽은 `proxy` 사용자의 uid(13)로 구분해 리디렉트에서 제외합니다. 그래야 Squid로 되돌아오지 않습니다.
+- 다른 장비에서 13129/13130으로 직접 접속하는 것을 차단합니다.
+
+**3. 확인** (프록시 설정이 없는 클라이언트에서):
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://deb.debian.org/debian/README
+curl -s -o /dev/null -w "%{http_code}\n" https://example.com/
+tail -n 3 logs/access.log    # ... ORIGINAL_DST 항목
+```
+
+**참고:**
+- 규칙은 재부팅하면 **사라집니다.** `iptables-save`, `netfilter-persistent` 등 배포판 도구로 저장하세요.
+- 규칙을 지우려면 같은 `iptables` 명령을 `-A` 대신 `-D`로 실행합니다. 현재 규칙은 `sudo iptables -t nat -S`, `sudo iptables -t mangle -S`로 확인합니다.
+- 명시적 방식만 쓰도록 되돌리려면 규칙을 지운 뒤 `docker compose up -d`를 실행합니다.
+
+## 포트
+
+모든 모드에서 컨테이너 안팎의 포트 번호가 같습니다.
+
+| 포트 | 방식 | 용도 | 접근 경로 |
+|---|---|---|---|
+| 13128 | 명시적 | 클라이언트가 지정하는 프록시 포트 | 브리지 모드: `13128:13128`로 공개. host 모드: 호스트 포트 13128 |
+| 13129 | 투명 | 리디렉트된 HTTP (TCP 80) | iptables 리디렉트로만 |
+| 13130 | 투명 | 리디렉트된 HTTPS (TCP 443) | iptables 리디렉트로만 |
+
+## 비표준 포트를 쓰는 사이트
+
+기본적으로 HTTPS(`CONNECT`)는 443 포트만, 일반 HTTP는 80·21·488 포트만 허용됩니다. 예를 들어 `https://host:8443/`은 403으로 거부되고 `TCP_DENIED`로 기록됩니다.
+주석만 풀면 쓸 수 있는 샘플이 준비되어 있습니다.
+
+**명시적 방식** – `squid.conf`의 `Safe_ports` 블록 아래:
+
+```
+#acl SSL_ports port 8443      # 8443 포트 HTTPS: 두 줄 모두 주석 해제
+#acl Safe_ports port 8443
+#acl Safe_ports port 8080     # 8080 포트 HTTP
+```
+
+`docker exec Squad-Proxy squid-openssl -k reconfigure`로 반영합니다. 넓은 범위보다 필요한 포트만 지정하세요. 범위를 열면 클라이언트가 그 범위의 어떤 포트로든 터널을 열 수 있습니다. SSL-Bump를 켠 경우 이런 사이트도 다른 사이트와 똑같이 복호화·캐시됩니다.
+
+**투명 방식** – 규칙이 없는 다른 포트의 트래픽은 원 서버로 **직접** 연결됩니다. 방화벽이 막지 않으면 접속은 되지만 캐시되지 않습니다. `iptables-intercept.example.sh` 끝부분에 8443 → 13130, 8080 → 13129 샘플이 있습니다. 해당 포트의 트래픽이 **모두** HTTPS일 때만 13130으로, 모두 일반 HTTP일 때만 13129로 리디렉트하세요.
+
+## 고급: HTTPS 캐시 (SSL-Bump)
+
+> 선택 기능입니다. HTTPS 콘텐츠까지 캐시해야 하고, 모든 클라이언트에 CA 인증서를 등록할 수 있을 때만 사용하세요.
+
+### 동작 원리
+
+HTTPS는 처음부터 끝까지 암호화되어 있어서, 일반 프록시는 통과만 시킬 수 있습니다. SSL-Bump를 켜면 Squid가 클라이언트가 신뢰하는 중간자 역할을 합니다.
+
+```
+                    ┌──────────────── Squid ────────────────┐
+클라이언트 ─HTTPS─▶  │ 1. 사이트 이름(SNI) 확인               │
+(로컬 CA 신뢰)       │ 2. bump?  → 복호화 → 캐시 → 원 서버     │ ──▶ 원 서버
+                    │    splice? → 복호화 없이 그대로 통과     │
+                    └───────────────────────────────────────┘
+```
+
+- **bump**(복호화): Squid가 그 사이트용 인증서를 로컬 CA로 즉석에서 서명해 클라이언트에 보여 줍니다. 그다음 요청 내용을 읽고, 캐시에서 응답하거나 원 서버에서 가져옵니다. **응답을 캐시할 수 있습니다.**
+- **splice**(통과): 기본 모드와 같습니다. **캐시되지 않으며**, 그 사이트에는 클라이언트에 CA가 필요 없습니다.
+
+**로컬 CA**는 `certs/squid-ca.crt`(클라이언트에 배포)와 `certs/squid-ca.key`(비밀)로 이루어집니다. Squid는 이 CA로 사이트별 인증서에 서명합니다.
+
+### 켜는 방법
+
+**1. 로컬 CA 생성 (최초 1회)**
+
+```bash
+./generate-ca.sh            # 기본 유효기간: 3653일 (10년 이상)
+# ./generate-ca.sh 7305     # 또는 일수를 직접 지정
+```
+
+**2. `docker-compose.yaml`에서 모드 선택** ([복호화 대상 정하기](#복호화-대상-정하기) 참고):
+
+```yaml
+      - SSL_BUMP_MODE=bump      # 또는 splice
+```
+
+**3. 반영 및 확인**
+
+```bash
+docker compose up -d
+URL=https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js
+for i in 1 2; do
+  curl -s -o /dev/null -w "%{http_code}\n" --cacert certs/squid-ca.crt -x http://127.0.0.1:13128 "$URL"
+done
+tail -n 4 logs/access.log
+```
+
+첫 번째 `GET https://...` 줄은 `TCP_MISS`로, 두 번째 줄은 `TCP_MEM_HIT` 또는 `TCP_HIT`로 끝납니다. HTTPS 응답이 캐시에서 제공되었다는 뜻입니다.
+
+**4. 모든 클라이언트에 CA 신뢰 등록** (다음 절)
+
+다시 끄려면 `SSL_BUMP_MODE=off`로 바꾸고 `docker compose up -d`를 실행합니다. `data/`의 캐시는 유지됩니다.
+
+### 클라이언트에 CA 신뢰 등록
+
+`certs/squid-ca.crt`를 각 클라이언트에 복사합니다. **`squid-ca.key`는 절대 복사하지 마세요.**
+
+> `SSL_BUMP_MODE=bump`일 때 CA를 등록하지 않은 클라이언트는, 프록시를 거치는 **모든** HTTPS 사이트에서 인증서 오류가 납니다. splice 목록에 있는 사이트만 예외입니다.
+
+**운영체제 신뢰 저장소** (대부분의 프로그램이 사용):
+
+| OS | 명령 |
+|---|---|
+| Debian / Ubuntu | `sudo cp squid-ca.crt /usr/local/share/ca-certificates/squid-ca.crt && sudo update-ca-certificates` |
+| RHEL / Rocky / Alma | `sudo cp squid-ca.crt /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust` |
+| Windows (관리자 권한) | `certutil -addstore -f Root squid-ca.crt` |
+| macOS | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain squid-ca.crt` |
+
+**자체 신뢰 저장소를 쓰는 프로그램**은 따로 등록해야 합니다.
+
+| 프로그램 | 방법 |
+|---|---|
+| Firefox | 설정 → 개인 정보 및 보안 → 인증서 → 인증서 보기 → 인증 기관 → 가져오기 |
+| Node.js | `export NODE_EXTRA_CA_CERTS=/path/to/squid-ca.crt` |
+| Python `requests` | `export REQUESTS_CA_BUNDLE=/path/to/bundle.pem`. 이 번들에 CA가 들어 있어야 합니다. 예를 들어 위의 OS 등록을 마친 뒤의 시스템 번들(Debian/Ubuntu는 `/etc/ssl/certs/ca-certificates.crt`)을 쓰면 됩니다. |
+| pip | `export PIP_CERT=/path/to/bundle.pem` (위와 같은 번들) |
+| Java | `keytool -importcert -cacerts -alias squid-ca -file squid-ca.crt -storepass changeit -noprompt` |
+| curl (일회성) | `curl --cacert squid-ca.crt ...` |
+
+### 복호화 대상 정하기
+
+Squid는 HTTPS 연결마다 사이트 이름(SNI)을 보고 처리 방식을 정합니다. 규칙은 **위에서부터** 확인하며, 처음 일치한 규칙이 적용됩니다.
+
+| 순서 | 규칙 | 설정 위치 |
+|---|---|---|
+| 1 | `ssl-splice-domains.list`에 있음 → **splice** (복호화 안 함) | 파일 |
+| 2 | `ssl-bump-domains.list`에 있음 → **bump** (복호화, 캐시 가능) | 파일 |
+| 3 | 그 밖의 모든 사이트 → `SSL_BUMP_MODE=splice`면 `splice`, `SSL_BUMP_MODE=bump`면 `bump` | `docker-compose.yaml` |
+
+| `SSL_BUMP_MODE` | 효과 | 적합한 경우 |
+|---|---|---|
+| `splice` | bump 목록**만** 복호화 | 패키지 저장소, 레지스트리처럼 정해진 사이트만 캐시하고 부작용을 최소화하고 싶을 때 |
+| `bump` | splice 목록을 **제외한** 전부 복호화 | 최대한 많이 캐시하고 싶을 때 |
+
+복호화하면 안 되는 사이트(은행, 인증서 고정(certificate pinning)을 쓰는 앱 등)는 `ssl-splice-domains.list`에 넣으세요.
+
+**목록 형식:** 한 줄에 하나씩 씁니다. 앞에 점(`.`)을 붙이면 그 도메인과 모든 하위 도메인이 일치합니다. `#`으로 시작하는 줄은 주석입니다.
+
+```
+.archive.ubuntu.com      # archive.ubuntu.com 및 *.archive.ubuntu.com
+pypi.org                 # 정확히 pypi.org만
+```
+
+**변경 사항 반영:**
+
+| 변경한 것 | 반영 방법 |
+|---|---|
+| `ssl-bump-domains.list` / `ssl-splice-domains.list` | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
+| `docker-compose.yaml`의 `SSL_BUMP_MODE` | `docker compose up -d` (컨테이너 재생성) |
+
+> 목록이 비어 있어도 괜찮습니다. 이 경우 시작할 때 `WARNING: empty ACL ...` 경고가 나오지만 문제없습니다.
+
+### CA 교체
+
+키가 유출되었거나 만료된 경우 등:
+
+```bash
+rm certs/squid-ca.crt certs/squid-ca.key
+./generate-ca.sh
+docker compose restart
+```
+
+그다음 모든 클라이언트에 새 `squid-ca.crt`를 등록하고, 이전 CA는 제거합니다. 사이트별 인증서 DB는 시작할 때마다 새로 만들어지므로, 이전 CA로 만든 인증서가 남지 않습니다.
+
+## 운영
+
+| 작업 | 명령 |
+|---|---|
+| 시작 / compose 변경 반영 | `docker compose up -d` (투명 방식은 `-f docker-compose.intercept.yaml` 추가) |
+| 중지 | `docker compose down` |
+| `squid.conf`, `modes/*.conf` 또는 도메인 목록 다시 읽기 | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
+| 재시작 (`entrypoint.sh`도 다시 실행) | `docker compose restart` |
+| 컨테이너 출력 | `docker logs Squad-Proxy` |
+| 접근 / 캐시 로그 | `logs/access.log`, `logs/cache.log` |
+| 이미지 빌드 | `./build-squid-docker-image.sh` (Docker Hub push 전에 확인을 묻습니다) |
+
+**`access.log` 읽는 법:** 마지막 필드는 `<캐시 결과>:<가져온 방법>`입니다.
+
+| 값 | 의미 |
+|---|---|
+| `TCP_MISS` | 원 서버에서 가져왔습니다. 캐시 가능하면 저장됩니다. |
+| `TCP_HIT` / `TCP_MEM_HIT` | 디스크 / 메모리 캐시에서 응답했습니다. |
+| `TCP_REFRESH_*` | 캐시된 사본을 원 서버와 재검증했습니다. |
+| `TCP_TUNNEL` | HTTPS를 복호화 없이 통과시켰습니다(기본 모드 또는 splice된 사이트). |
+| `TCP_DENIED` | 접근 규칙에 의해 차단되었습니다. |
+| `ORIGINAL_DST` | 투명 방식: 원래 목적지 주소로 전달했습니다. |
+
+SSL-Bump에서 복호화된 HTTPS 연결은 `CONNECT` 줄 다음에 `GET https://...` 줄들이 기록됩니다.
+
+## 테스트
+
+`tests/`의 통합 테스트는 실제 `docker-compose.yaml` 서비스를 모드별로 띄우고, 컨테이너에서 실제 클라이언트 요청을 보냅니다.
+
+**요구 사항:** Docker와 Compose v2, [uv](https://docs.astral.sh/uv/), `bash`, `openssl`, 인터넷 연결. 테스트는 `cdn.jsdelivr.net`, `deb.debian.org`, `example.com`, `expired.badssl.com`에 요청을 보냅니다.
+
+```bash
+uv sync                          # 최초 1회: pytest가 들어 있는 .venv 생성
+uv run pytest                    # 전체 테스트 (약 3분)
+uv run pytest -m "not clients"   # 클라이언트 이미지 검사 제외 (추가 이미지 내려받기 없음)
+uv run pytest tests/test_off.py  # 파일 하나만
+```
+
+**격리:** 실행마다 별도의 Compose 프로젝트와 네트워크, 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
+
+| 파일 | 확인하는 내용 |
+|---|---|
+| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), 테스트 override의 유효성 |
+| `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
+| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`와 CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
+| `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. `reconfigure` 정상 |
+| `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
+| `test_splice.py` | bump 목록만 복호화 |
+| `test_ports.py` | 8443 포트는 기본 거부, `squid.conf` 샘플 주석 해제 시 허용 |
+| `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단 |
+| `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
+
+다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우
+
+## 문제 해결
+
+| 증상 | 원인 / 해결 |
+|---|---|
+| 컨테이너 종료: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | `docker-compose.yaml`의 값을 고치세요. |
+| 컨테이너 종료: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump`에는 CA가 필요합니다. `./generate-ca.sh`를 실행하거나 `SSL_BUMP_MODE=off`로 바꾸세요. |
+| 클라이언트 오류: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump가 켜져 있는데 해당 클라이언트나 도구가 CA를 신뢰하지 않습니다. [CA 신뢰 등록](#클라이언트에-ca-신뢰-등록)을 참고하세요. |
+| CA를 등록했는데도 특정 앱만 프록시를 거치면 실패 | 인증서 고정을 쓰는 앱일 가능성이 큽니다. 그 앱의 도메인을 `ssl-splice-domains.list`에 추가하고 reconfigure 하세요. |
+| `403`, 로그에 `TCP_DENIED` | 허용되지 않은 포트이거나([비표준 포트](#비표준-포트를-쓰는-사이트)), 클라이언트 IP가 사설 대역이 아닙니다(`squid.conf`의 `localnet` ACL). |
+| 특정 HTTPS 사이트만 `503` (SSL-Bump) | 원 서버의 인증서가 잘못되었습니다(만료, 이름 불일치, 신뢰할 수 없음). Squid가 의도적으로 거부한 것입니다. |
+| HTTPS가 전혀 캐시되지 않음 | `off` 모드와 splice된 사이트(`TCP_TUNNEL`)에서는 정상 동작입니다. HTTPS를 캐시하려면 SSL-Bump를 쓰세요. |
+| 항상 `TCP_MISS` | 캐시할 수 없는 응답이거나(`Cache-Control: no-store/private`), 만료 헤더가 없는 `?` 포함 URL입니다(`squid.conf`가 이런 URL에는 기본 유효기간을 주지 않음). |
+| 투명 방식: Squid로 트래픽이 오지 않음 | `NetworkMode`가 `host`인지, `sudo iptables -t nat -S`로 규칙이 있는지 확인하세요. |
+| `Bind for 0.0.0.0:13128 failed` / address in use | 다른 프로세스가 포트를 쓰고 있습니다. `ss -ltnp \| grep 1312`로 확인하세요. |
+
+## 보안 주의 사항
+
+- 사설망과 localhost 클라이언트만 프록시를 쓸 수 있습니다(`localnet` ACL). 13128 포트를 인터넷에 노출하지 마세요.
+- `access.log`에는 클라이언트가 요청한 URL이 기록됩니다. 호스트와 `logs/` 접근을 제한하세요.
+- **SSL-Bump 사용 시:**
+  - **`certs/squid-ca.key`를 보호하세요.** 이 키를 가진 사람은 이 CA를 신뢰하는 모든 클라이언트에 대해 어떤 HTTPS 사이트든 위장할 수 있습니다. 권한 `600`으로 생성되고 git에서 제외됩니다. 클라이언트에는 절대 복사하지 마세요.
+  - **복호화된 트래픽은 프록시 안에서 평문입니다.** 비밀번호와 쿠키도 포함되며, 쿼리 문자열까지 포함한 전체 HTTPS URL이 `access.log`에 기록됩니다.
+  - 민감한 사이트(은행, 의료, 개인 메일)는 `ssl-splice-domains.list`에 넣거나, 특정 사이트만 캐시하면 된다면 `SSL_BUMP_MODE=splice`를 쓰세요.
+  - 원 서버 인증서는 검증됩니다. `sslproxy_cert_error allow all`처럼 검증을 끄는 설정은 넣지 마세요.
+
+## 제약 사항
+
+- `off` 모드에서는 HTTPS가 캐시되지 않습니다. HTTPS 캐시는 SSL-Bump로만 가능합니다.
+- 캐시 가능한 응답만 캐시됩니다. 개인화되거나 인증이 필요한 콘텐츠는 보통 캐시되지 않습니다.
+- SSL-Bump는 모든 클라이언트가 CA를 신뢰해야 합니다. 인증서 고정을 쓰는 앱은 복호화할 수 없으므로 splice해야 합니다.
+- 투명 방식은 TCP만 처리합니다. HTTP/3(QUIC, UDP 443)는 리디렉트되지 않고 프록시를 우회합니다.
+- 투명 방식은 Linux 호스트의 host 네트워크와, 직접 관리하는 iptables 규칙이 필요합니다.
+- 이미지 자체의 `CMD`(`Dockerfile`)는 `entrypoint.sh`를 실행하지 않으므로 모드를 선택하지 않습니다. 반드시 `docker compose`로 시작하세요.

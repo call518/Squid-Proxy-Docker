@@ -1,0 +1,16 @@
+# Override for transparent (intercept) mode.
+#
+# Intercept mode needs Squid in the host network namespace so it can look up
+# the original destination of NAT-redirected connections. In this mode Squid
+# listens directly on the host:
+#   13128 explicit proxy (same port as bridge mode)
+#   13129 intercepted HTTP  (redirect TCP 80 here)
+#   13130 intercepted HTTPS (redirect TCP 443 here)
+#
+# Usage:
+#   docker compose -f docker-compose.yaml -f docker-compose.intercept.yaml up -d
+# Then add NAT rules on the host (see iptables-intercept.example.sh).
+services:
+  squid-container:
+    network_mode: host
+    ports: !reset []

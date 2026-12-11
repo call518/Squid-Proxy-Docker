@@ -4,13 +4,21 @@ services:
     image: call518/squid-openssl:7.7
     environment:
       - TZ=Asia/Seoul
+      # HTTPS handling: off (no decryption, no CA) | splice | bump (need ./generate-ca.sh)
+      - SSL_BUMP_MODE=off
     container_name: Squad-Proxy
+    command: ["/bin/sh", "/usr/local/bin/squid-entrypoint.sh"]
     ports:
-      - 13128:3128
+      - 13128:13128
     volumes:
       - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./modes:/etc/squid/modes:ro
       - ./domains.list:/etc/squid/domains.txt:ro
       - ./ips.list:/etc/squid/ips.txt:ro
+      - ./ssl-bump-domains.list:/etc/squid/ssl-bump-domains.txt:ro
+      - ./ssl-splice-domains.list:/etc/squid/ssl-splice-domains.txt:ro
+      - ./certs:/etc/squid/certs:ro
+      - ./entrypoint.sh:/usr/local/bin/squid-entrypoint.sh:ro
       - ./data:/var/spool/squid
       - ./logs:/var/log/squid
     restart: always

@@ -1,0 +1,39 @@
+"""SSL_BUMP_MODE=off: plain caching proxy that needs no CA."""
+
+from __future__ import annotations
+
+import pytest
+
+from helpers import URL_HTTP, Squid, client, is_squid_issuer, lines, results_for
+
+
+@pytest.fixture(scope="module")
+def off(squid: Squid) -> Squid:
+    squid.start("off")  # no CA mounted
+    return squid
+
+
+def test_starts_without_ca(off: Squid) -> None:
+    assert "SSL_BUMP_MODE: off" in off.logs()
+
+
+def test_http_is_cached(off: Squid) -> None:
+    mark = off.log_mark()
+    out = lines(client("curl_code -x $PROXY $URL_HTTP; curl_code -x $PROXY $URL_HTTP", network=off.network))
+    assert out == ["200 rc=0", "200 rc=0"]
+    results = results_for(off.log_since(mark), f"GET {URL_HTTP} ")
+    assert results[0].startswith("TCP_MISS")
+    assert "HIT" in results[1]
+
+
+def test_https_passes_through_with_real_certificate(off: Squid) -> None:
+    mark = off.log_mark()
+    out = lines(client("curl_code -x $PROXY $URL_HTTPS; curl_issuer -x $PROXY $URL_HTTPS", network=off.network))
+    assert out[0] == "200 rc=0"
+    assert not is_squid_issuer(out[1]), out[1]
+    assert any("CONNECT cdn.jsdelivr.net:443" in line and "TCP_TUNNEL" in line for line in off.log_since(mark))
+
+
+def test_reconfigure(off: Squid) -> None:
+    off.reconfigure()
+    assert client("curl_code -x $PROXY $URL_HTTPS", network=off.network).strip() == "200 rc=0"

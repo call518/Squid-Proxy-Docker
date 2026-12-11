@@ -1,0 +1,425 @@
+# Squid Caching Proxy (Docker)
+
+[한국어](README.ko.md)
+
+A self-hosted caching proxy built on Squid 7 (`squid-openssl`), packaged for Docker Compose.
+
+- **Basic use** works out of the box. HTTP is cached, and HTTPS passes through untouched, with no certificates to manage.
+- **Advanced use (optional):** Squid's **SSL-Bump** can decrypt HTTPS so that it can be cached too. This needs a local CA that your clients trust.
+
+## Contents
+
+- [Features](#features)
+- [Modes at a Glance](#modes-at-a-glance)
+- [Requirements](#requirements)
+- [Repository Files](#repository-files)
+- [Quick Start (Basic Mode)](#quick-start-basic-mode)
+- [Pointing Clients at the Proxy](#pointing-clients-at-the-proxy)
+- [Transparent Mode (Intercept)](#transparent-mode-intercept)
+- [Ports](#ports)
+- [Sites on Non-Standard Ports](#sites-on-non-standard-ports)
+- [Advanced: HTTPS Caching (SSL-Bump)](#advanced-https-caching-ssl-bump)
+- [Operations](#operations)
+- [Tests](#tests)
+- [Troubleshooting](#troubleshooting)
+- [Security Notes](#security-notes)
+- [Limitations](#limitations)
+
+## Features
+
+- **Caching proxy**: memory cache 2 GB, disk cache 10 GB, objects up to 512 MB.
+- **Ready to run**: the default mode needs no CA and no client-side certificate setup.
+- **Optional HTTPS caching (SSL-Bump)**:
+  - Turned on with one setting, `SSL_BUMP_MODE`.
+  - Per-domain lists control which sites are decrypted.
+  - Origin certificates are still verified: an HTTPS site with an invalid certificate is refused (HTTP 503).
+- **Two client modes**, using the same configuration and the same port numbers:
+  - **Explicit proxy**: clients are configured to use `host:13128`.
+  - **Transparent (intercept)**: iptables redirects TCP 80/443 to Squid, so clients need no proxy setting.
+- **Access limited to private networks** (RFC 1918, CGNAT, link-local, localhost).
+
+## Modes at a Glance
+
+How HTTPS is handled is chosen with `SSL_BUMP_MODE` in `docker-compose.yaml`:
+
+| `SSL_BUMP_MODE` | HTTP | HTTPS | CA needed | For |
+|---|---|---|---|---|
+| **`off`** (default) | cached | passed through (not decrypted, not cached) | no | Everyone. Start here. |
+| `splice` | cached | only sites in `ssl-bump-domains.list` are decrypted and cached | yes | Advanced: cache a few known HTTPS sites |
+| `bump` | cached | every site except `ssl-splice-domains.list` is decrypted and cached | yes | Advanced: cache as much HTTPS as possible |
+
+The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Every combination works.
+
+## Requirements
+
+| Where | What |
+|---|---|
+| Proxy host | Docker Engine with Docker Compose v2. Tested with Docker 29.10.1 and Compose 5.8.1. The transparent-mode override uses the `!reset` merge tag. Compose 2.24.4 or later is recommended, because older releases have merge bugs around this tag. |
+| Proxy host (transparent mode only) | A Linux host, root access, and `iptables`. To intercept other machines' traffic, the host must also be their gateway, with IP forwarding enabled. |
+| Proxy host (SSL-Bump only) | `bash` and `openssl`, to run `generate-ca.sh`. |
+| Each client (SSL-Bump only) | Trust in `certs/squid-ca.crt`. |
+
+## Repository Files
+
+| File | Purpose |
+|---|---|
+| `docker-compose.yaml` | Main service definition. Uses explicit proxy mode with port `13128:13128`, and sets `SSL_BUMP_MODE`. |
+| `docker-compose.intercept.yaml` | Override that turns on transparent mode by switching the container to host networking. |
+| `squid.conf` | Common Squid configuration: ACLs, cache, logs. It includes the mode-specific file. |
+| `modes/off.conf` | Ports and rules for `SSL_BUMP_MODE=off`. |
+| `modes/ssl-bump.conf` | Ports and SSL-Bump rules for `SSL_BUMP_MODE=splice` and `bump`. |
+| `entrypoint.sh` | Container start script. Validates `SSL_BUMP_MODE`, selects the mode file, prepares certificates, then starts Squid. |
+| `iptables-intercept.example.sh` | Example NAT rules for transparent mode. They are **not applied automatically**. |
+| `generate-ca.sh` | SSL-Bump: creates the local CA in `certs/`. It refuses to overwrite an existing CA. |
+| `ssl-bump-domains.list` | SSL-Bump: sites that are **always decrypted**. |
+| `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
+| `certs/` | SSL-Bump: CA certificate and key. Ignored by git. |
+| `data/` | Disk cache. Ignored by git. |
+| `logs/` | `access.log` and `cache.log`. Ignored by git. |
+| `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
+| `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
+| `domains.list`, `ips.list`, `domains.txt` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
+
+## Quick Start (Basic Mode)
+
+Run these steps on the proxy host, from the repository directory. No CA or certificate setup is needed.
+
+**1. Start the proxy**
+
+```bash
+docker compose up -d
+docker logs Squad-Proxy 2>&1 | grep -E "SSL_BUMP_MODE|Accepting HTTP Socket"
+```
+
+Expected output:
+
+```
+SSL_BUMP_MODE: off
+... Accepting HTTP Socket connections at ... local=0.0.0.0:13128 ...
+```
+
+**2. Verify**
+
+```bash
+# HTTP: the second request is served from the cache
+for i in 1 2; do curl -s -o /dev/null -w "%{http_code}\n" -x http://127.0.0.1:13128 http://deb.debian.org/debian/README; done
+# HTTPS: passes through with the site's real certificate
+curl -s -o /dev/null -w "%{http_code}\n" -x http://127.0.0.1:13128 https://example.com/
+tail -n 3 logs/access.log
+```
+
+In the log, the first HTTP request shows `TCP_MISS`, the second shows `TCP_MEM_HIT`, and the HTTPS request shows `CONNECT ... TCP_TUNNEL`.
+
+**3. Point your clients at `PROXY_HOST:13128`**
+
+See [Pointing Clients at the Proxy](#pointing-clients-at-the-proxy). If you prefer no client configuration at all, see [Transparent Mode](#transparent-mode-intercept).
+
+That is all for basic use. To also cache HTTPS, continue with [Advanced: HTTPS Caching (SSL-Bump)](#advanced-https-caching-ssl-bump).
+
+## Pointing Clients at the Proxy
+
+Explicit mode only. In transparent mode, clients need no proxy setting. Replace `PROXY_HOST` with the proxy host's address.
+
+**Shell and most CLI tools:**
+
+```bash
+export http_proxy=http://PROXY_HOST:13128
+export https_proxy=http://PROXY_HOST:13128   # the scheme is http:// here too
+export no_proxy=localhost,127.0.0.1
+```
+
+**apt** (`/etc/apt/apt.conf.d/95proxy`):
+
+```
+Acquire::http::Proxy "http://PROXY_HOST:13128";
+Acquire::https::Proxy "http://PROXY_HOST:13128";
+```
+
+**dnf / yum** (`/etc/dnf/dnf.conf` or `/etc/yum.conf`, under `[main]`):
+
+```
+proxy=http://PROXY_HOST:13128
+```
+
+**Browsers:** set an HTTP proxy of `PROXY_HOST`, port `13128`, and use it for HTTPS as well.
+
+## Transparent Mode (Intercept)
+
+In transparent mode, clients send traffic normally and iptables redirects TCP 80/443 to Squid.
+It works with every `SSL_BUMP_MODE`. With `off`, intercepted HTTPS is passed through untouched. Explicit mode on port 13128 keeps working at the same time.
+
+**Why host networking:** for redirected traffic, Squid must look up the original destination from the kernel's NAT table. That only works when Squid runs in the same network namespace as the iptables rules, so this mode runs the container with `network_mode: host`. In host networking, Docker port mappings (`ports:`/`-p`) do not apply. Squid listens on the host directly, on the ports in its configuration. That is why the container uses the same port numbers inside and outside.
+
+**1. Start in transparent mode** (this replaces the explicit-mode container, because it is the same service):
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.intercept.yaml up -d
+docker inspect -f '{{.HostConfig.NetworkMode}}' Squad-Proxy     # → host
+```
+
+**2. Review, then apply the NAT rules as root on the proxy host:**
+
+```bash
+# Redirect only this host's own traffic:
+sudo ./iptables-intercept.example.sh
+
+# Also redirect clients that use this host as their gateway (eth1 = LAN-side interface):
+sudo LAN_IF=eth1 ./iptables-intercept.example.sh
+```
+
+The script does three things:
+- Redirects TCP 80 → 13129 and TCP 443 → 13130.
+- Excludes Squid's own outgoing traffic, by the uid of the `proxy` user (13), so that it is not redirected back to Squid.
+- Blocks direct connections to 13129/13130 from other machines.
+
+**3. Verify** from a client, without any proxy setting:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" http://deb.debian.org/debian/README
+curl -s -o /dev/null -w "%{http_code}\n" https://example.com/
+tail -n 3 logs/access.log    # ... ORIGINAL_DST entries
+```
+
+**Notes:**
+- The rules are **not persistent** across reboots. Save them with your distribution's tool, e.g. `iptables-save` or `netfilter-persistent`.
+- To remove a rule, run the same `iptables` command with `-D` instead of `-A`. List the current rules with `sudo iptables -t nat -S` and `sudo iptables -t mangle -S`.
+- To go back to explicit-only mode: remove the rules, then run `docker compose up -d`.
+
+## Ports
+
+All ports are the same inside the container and on the host, in every mode.
+
+| Port | Mode | Purpose | Reachable from |
+|---|---|---|---|
+| 13128 | Explicit | Proxy port that clients configure | Bridge mode: published `13128:13128`. Host mode: host port 13128. |
+| 13129 | Transparent | Redirected HTTP (TCP 80) | Through iptables redirection only |
+| 13130 | Transparent | Redirected HTTPS (TCP 443) | Through iptables redirection only |
+
+## Sites on Non-Standard Ports
+
+By default, HTTPS (`CONNECT`) is allowed only to port 443, and plain HTTP only to ports 80, 21 and 488. For example, `https://host:8443/` is rejected with 403 and logged as `TCP_DENIED`.
+Commented samples are ready to uncomment:
+
+**Explicit mode** – in `squid.conf`, below the `Safe_ports` block:
+
+```
+#acl SSL_ports port 8443      # HTTPS on 8443: uncomment both lines
+#acl Safe_ports port 8443
+#acl Safe_ports port 8080     # HTTP on 8080
+```
+
+Apply with `docker exec Squad-Proxy squid-openssl -k reconfigure`. List exact ports rather than wide ranges: a range lets clients open tunnels to any port in it. With SSL-Bump on, these sites are decrypted and cached like any others.
+
+**Transparent mode** – without a rule, traffic on other ports goes **directly** to the origin. It works unless it is firewalled, but it is not cached. Samples at the end of `iptables-intercept.example.sh` redirect 8443 → 13130 and 8080 → 13129. Redirect a port to 13130 only if **all** traffic on it is HTTPS, and to 13129 only if all of it is plain HTTP.
+
+## Advanced: HTTPS Caching (SSL-Bump)
+
+> Optional. Use it only if you need HTTPS content to be cached and you can install a CA certificate on every client.
+
+### How it works
+
+HTTPS is encrypted end to end, so a normal proxy can only pass it through. With SSL-Bump, Squid acts as a trusted man in the middle:
+
+```
+                    ┌──────────────── Squid ────────────────┐
+Client ──HTTPS──▶   │ 1. read site name (SNI)               │
+(trusts local CA)   │ 2. bump?  → decrypt → cache → origin  │ ──▶ Origin server
+                    │    splice? → pass through untouched   │
+                    └───────────────────────────────────────┘
+```
+
+- **bump** (decrypt): Squid shows the client a certificate for the site, signed on the fly by your local CA. It then reads the request and serves it from the cache or fetches it from the origin. **Responses can be cached.**
+- **splice** (pass through): the same as basic mode. **Nothing is cached**, and the client needs no CA for that site.
+
+The **local CA** consists of `certs/squid-ca.crt` (distributed to clients) and `certs/squid-ca.key` (secret). Squid uses it to sign the per-site certificates.
+
+### Turning it on
+
+**1. Create the local CA (once)**
+
+```bash
+./generate-ca.sh            # default validity: 3653 days (10 years or more)
+# ./generate-ca.sh 7305     # or choose the number of days
+```
+
+**2. Choose the mode** in `docker-compose.yaml` (see [Choosing what gets decrypted](#choosing-what-gets-decrypted)):
+
+```yaml
+      - SSL_BUMP_MODE=bump      # or splice
+```
+
+**3. Apply and verify**
+
+```bash
+docker compose up -d
+URL=https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js
+for i in 1 2; do
+  curl -s -o /dev/null -w "%{http_code}\n" --cacert certs/squid-ca.crt -x http://127.0.0.1:13128 "$URL"
+done
+tail -n 4 logs/access.log
+```
+
+The first `GET https://...` line ends with `TCP_MISS`, and the second with `TCP_MEM_HIT` or `TCP_HIT`. That means the HTTPS response was served from the cache.
+
+**4. Trust the CA on every client** (next section).
+
+To turn it off again, set `SSL_BUMP_MODE=off` and run `docker compose up -d`. The cache in `data/` is kept.
+
+### Trusting the CA on clients
+
+Copy `certs/squid-ca.crt` to each client. **Never copy `squid-ca.key`.**
+
+> With `SSL_BUMP_MODE=bump`, a client that does not trust the CA gets a certificate error on **every** HTTPS site it reaches through the proxy, except the sites in the splice list.
+
+**Operating system trust stores** (used by most programs):
+
+| OS | Command |
+|---|---|
+| Debian / Ubuntu | `sudo cp squid-ca.crt /usr/local/share/ca-certificates/squid-ca.crt && sudo update-ca-certificates` |
+| RHEL / Rocky / Alma | `sudo cp squid-ca.crt /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust` |
+| Windows (administrator) | `certutil -addstore -f Root squid-ca.crt` |
+| macOS | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain squid-ca.crt` |
+
+**Programs with their own trust store** need it separately:
+
+| Program | How |
+|---|---|
+| Firefox | Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import |
+| Node.js | `export NODE_EXTRA_CA_CERTS=/path/to/squid-ca.crt` |
+| Python `requests` | `export REQUESTS_CA_BUNDLE=/path/to/bundle.pem`. The bundle must include the CA, e.g. the system bundle after the OS step above: `/etc/ssl/certs/ca-certificates.crt` on Debian/Ubuntu. |
+| pip | `export PIP_CERT=/path/to/bundle.pem` (same bundle as above) |
+| Java | `keytool -importcert -cacerts -alias squid-ca -file squid-ca.crt -storepass changeit -noprompt` |
+| curl (one-off) | `curl --cacert squid-ca.crt ...` |
+
+### Choosing what gets decrypted
+
+Squid makes the decision for each HTTPS connection based on the site name (SNI). Rules are checked **from top to bottom**, and the first match wins:
+
+| Order | Rule | Source |
+|---|---|---|
+| 1 | Site is in `ssl-splice-domains.list` → **splice** (never decrypt) | file |
+| 2 | Site is in `ssl-bump-domains.list` → **bump** (decrypt, cacheable) | file |
+| 3 | Any other site → `splice` if `SSL_BUMP_MODE=splice`, `bump` if `SSL_BUMP_MODE=bump` | `docker-compose.yaml` |
+
+| `SSL_BUMP_MODE` | Effect | Suits |
+|---|---|---|
+| `splice` | Decrypt **only** the bump list | Caching a few known sites (package mirrors, registries) with minimal side effects |
+| `bump` | Decrypt everything **except** the splice list | Caching as much as possible |
+
+Put sites that must not be decrypted (banking, apps using certificate pinning) in `ssl-splice-domains.list`.
+
+**List format:** one entry per line. A leading dot matches the domain and all of its subdomains. Lines starting with `#` are comments.
+
+```
+.archive.ubuntu.com      # archive.ubuntu.com and *.archive.ubuntu.com
+pypi.org                 # exactly pypi.org
+```
+
+**Applying changes:**
+
+| What changed | Apply with |
+|---|---|
+| `ssl-bump-domains.list` / `ssl-splice-domains.list` | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
+| `SSL_BUMP_MODE` in `docker-compose.yaml` | `docker compose up -d` (recreates the container) |
+
+> An empty list is valid. Squid then logs `WARNING: empty ACL ...` at startup, which is harmless.
+
+### Replacing the CA
+
+For example, after a key leak or expiry:
+
+```bash
+rm certs/squid-ca.crt certs/squid-ca.key
+./generate-ca.sh
+docker compose restart
+```
+
+Then install the new `squid-ca.crt` on every client and remove the old CA from them. The per-site certificate DB is rebuilt on every start, so no stale certificates remain.
+
+## Operations
+
+| Task | Command |
+|---|---|
+| Start / update after a compose change | `docker compose up -d` (add `-f docker-compose.intercept.yaml` for transparent mode) |
+| Stop | `docker compose down` |
+| Reload `squid.conf`, `modes/*.conf` or the domain lists | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
+| Restart (also re-runs `entrypoint.sh`) | `docker compose restart` |
+| Container output | `docker logs Squad-Proxy` |
+| Access / cache logs | `logs/access.log`, `logs/cache.log` |
+| Build the image | `./build-squid-docker-image.sh` (it asks before pushing to Docker Hub) |
+
+**Reading `access.log`:** the last field is `<cache result>:<how it was fetched>`.
+
+| Value | Meaning |
+|---|---|
+| `TCP_MISS` | Fetched from the origin. Stored in the cache if cacheable. |
+| `TCP_HIT` / `TCP_MEM_HIT` | Served from the disk / memory cache |
+| `TCP_REFRESH_*` | Cached copy revalidated with the origin |
+| `TCP_TUNNEL` | HTTPS passed through without decryption (basic mode, or a spliced site) |
+| `TCP_DENIED` | Blocked by an access rule |
+| `ORIGINAL_DST` | Transparent mode: forwarded to the original destination address |
+
+With SSL-Bump, a decrypted HTTPS connection shows a `CONNECT` line followed by `GET https://...` lines.
+
+## Tests
+
+Integration tests in `tests/` start the real `docker-compose.yaml` service in each mode and send real client requests from containers.
+
+**Requirements:** Docker with Compose v2, [uv](https://docs.astral.sh/uv/), `bash`, `openssl`, and Internet access. The tests request `cdn.jsdelivr.net`, `deb.debian.org`, `example.com` and `expired.badssl.com`.
+
+```bash
+uv sync                          # once: creates .venv with pytest
+uv run pytest                    # all tests (about 3 minutes)
+uv run pytest -m "not clients"   # skip the client-image checks (no extra image pulls)
+uv run pytest tests/test_off.py  # one file
+```
+
+**Isolation:** each run uses its own Compose project and network, temporary cache, logs, CA and domain lists, and publishes no host ports. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
+
+| File | What it checks |
+|---|---|
+| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports) and the test override. |
+| `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
+| `test_errors.py` | An invalid `SSL_BUMP_MODE`, and `bump` without a CA, both exit with a clear message. |
+| `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. `reconfigure` works. |
+| `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
+| `test_splice.py` | Only the bump list is decrypted. |
+| `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf` sample is uncommented. |
+| `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, and direct access to 13129/13130 is blocked. |
+| `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
+
+Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host.
+
+## Troubleshooting
+
+| Symptom | Cause / Fix |
+|---|---|
+| Container exits: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | Fix the value in `docker-compose.yaml`. |
+| Container exits: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump` need the CA. Run `./generate-ca.sh`, or set `SSL_BUMP_MODE=off`. |
+| Client error: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump is on and that client or tool does not trust the CA. See [Trusting the CA on clients](#trusting-the-ca-on-clients). |
+| An app fails through the proxy even though the CA is trusted | The app probably pins certificates. Add its domains to `ssl-splice-domains.list`, then reconfigure. |
+| `403` and `TCP_DENIED` in the log | Either the port is not allowed ([Non-Standard Ports](#sites-on-non-standard-ports)), or the client IP is not in a private range (the `localnet` ACL in `squid.conf`). |
+| `503` for one HTTPS site (SSL-Bump) | The origin's certificate is invalid (expired, wrong name, untrusted). Squid refuses it on purpose. |
+| HTTPS is never cached | Expected in `off` mode, and for spliced sites (`TCP_TUNNEL`). Use SSL-Bump to cache HTTPS. |
+| Always `TCP_MISS` | The response is not cacheable (`Cache-Control: no-store/private`), or it is a URL with `?` that has no explicit expiry headers (`squid.conf` gives such URLs no default freshness). |
+| Transparent mode: nothing reaches Squid | Check that `NetworkMode` is `host`, and check the rules with `sudo iptables -t nat -S`. |
+| `Bind for 0.0.0.0:13128 failed` / address in use | Another process uses the port. Find it with `ss -ltnp \| grep 1312`. |
+
+## Security Notes
+
+- Only private-network and localhost clients may use the proxy (the `localnet` ACL). Do not expose port 13128 to the Internet.
+- `access.log` records the URLs that clients request. Restrict access to the host and to `logs/`.
+- **With SSL-Bump:**
+  - **Protect `certs/squid-ca.key`.** Anyone who holds it can impersonate any HTTPS site to every client that trusts your CA. It is created with mode `600` and is ignored by git. Never copy it to clients.
+  - **Decrypted traffic is plaintext inside the proxy.** That includes passwords and cookies, and the full HTTPS URLs, including query strings, appear in `access.log`.
+  - Keep sensitive sites (banking, health, personal mail) in `ssl-splice-domains.list`, or use `SSL_BUMP_MODE=splice` if only specific sites need caching.
+  - Origin certificates are verified. Do not add `sslproxy_cert_error allow all` or similar settings that disable verification.
+
+## Limitations
+
+- In `off` mode, HTTPS is never cached. Only SSL-Bump can cache HTTPS.
+- Only cacheable responses are cached. Personalized or authenticated content is usually not cacheable.
+- SSL-Bump requires every client to trust the CA. Apps that use certificate pinning cannot be decrypted and must be spliced.
+- Transparent mode handles TCP only. HTTP/3 (QUIC, UDP 443) is not redirected and bypasses the proxy.
+- Transparent mode needs host networking on a Linux host, and iptables rules that you manage yourself.
+- The image's built-in `CMD` (from `Dockerfile`) does not run `entrypoint.sh`, so it does not select a mode. Start the proxy through `docker compose`.

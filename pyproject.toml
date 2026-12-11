@@ -1,0 +1,19 @@
+[project]
+name = "squid-proxy-docker"
+version = "0.1.0"
+description = "Integration tests for the Squid caching proxy Docker setup"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+markers = [
+    "clients: CA trust checks in third-party client images (pulls about 1.5 GB of images)",
+]

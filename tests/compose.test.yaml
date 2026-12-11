@@ -1,0 +1,24 @@
+# Test override used by tests/run-tests.sh. Not for deployment.
+# Layered on top of the real docker-compose.yaml, so the tests exercise the
+# real service definition. Changes only what isolation requires: no fixed
+# container name, no published ports, temporary data/logs/CA/lists, and a
+# dedicated network. All SQT_* variables are set by tests/lib.sh.
+services:
+  squid-container:
+    container_name: !reset null
+    restart: "no"
+    ports: !reset []
+    environment:
+      - SSL_BUMP_MODE=${SQT_MODE}
+    networks: [sqt]
+    volumes:
+      - ${SQT_SQUID_CONF}:/etc/squid/squid.conf:ro
+      - ${SQT_BUMP_LIST}:/etc/squid/ssl-bump-domains.txt:ro
+      - ${SQT_SPLICE_LIST}:/etc/squid/ssl-splice-domains.txt:ro
+      - ${SQT_CERTS}:/etc/squid/certs:ro
+      - ${SQT_DATA}:/var/spool/squid
+      - ${SQT_TMP}/logs:/var/log/squid
+
+networks:
+  sqt:
+    name: ${SQT_NET}
