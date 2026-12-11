@@ -1,6 +1,7 @@
 services:
   squid-container:
-    image: ubuntu/squid:7.2-26.04_stable
+    #image: ubuntu/squid:7.2-26.04_stable
+    image: call518/squid-openssl:26.04
     environment:
       - TZ=Asia/Seoul
     container_name: Squad-Proxy
