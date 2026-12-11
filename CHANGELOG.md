@@ -4,6 +4,11 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.0.6](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.5...1.0.6) - 2026-12-11
+
+- Generate CHANGELOG.md from release tags ([add623f](https://github.com/call518/Squid-Proxy-Docker/commit/add623f3ef3ce3f23de623a8a09ab619c97e983a))
+- Add optional SSL-Bump HTTPS caching, transparent mode, docs and tests ([14ebe1c](https://github.com/call518/Squid-Proxy-Docker/commit/14ebe1ce68e4a7dcea1df482d5eafa9cb3fb6bea))
+
 ## [1.0.5](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.4...1.0.5) - 2026-12-11
 
 - Fix cache/log permission errors and pin squid-openssl image to 7.7 ([bc6f3d6](https://github.com/call518/Squid-Proxy-Docker/commit/bc6f3d644bdd6c7d4acb35aece3997cec047367b))
