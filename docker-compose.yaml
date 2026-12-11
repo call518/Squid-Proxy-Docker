@@ -1,18 +1,18 @@
 services:
   squid-container:
-    image: ubuntu/squid:5.2-22.04_beta
+    image: ubuntu/squid:7.2-26.04_stable
     environment:
-      - TZ=KST
+      - TZ=Asia/Seoul
     container_name: Squad-Proxy
     ports:
-      - 3128:3128
+      - 13128:3128
     volumes:
-      - ./squid.conf:/etc/squid/squid.conf
-      #- ./domains.list:/etc/squid/domains.txt
-      #- ./ips.list:/etc/squid/ips.txt
+      - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./domains.list:/etc/squid/domains.txt:ro
+      - ./ips.list:/etc/squid/ips.txt:ro
       - ./data:/var/spool/squid
       - ./logs:/var/log/squid
-    #restart: always
+    restart: always
     #restart: unless-stopped
 
 volumes:
