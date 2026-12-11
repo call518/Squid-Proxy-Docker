@@ -4,6 +4,12 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.0.8](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.7...1.0.8) - 2026-12-11
+
+- Add policy-routing gateway script for transparent mode with Squid on another host ([e725407](https://github.com/call518/Squid-Proxy-Docker/commit/e725407b11735e17248dbbbe0b658354c16c52ba))
+- Ship squid.conf as squid.conf.template and ignore the local squid.conf ([f62b0e3](https://github.com/call518/Squid-Proxy-Docker/commit/f62b0e377758eebdd319b7a944f511bd882949c2))
+- Rotate Squid logs daily inside the container (LOG\_ROTATE\_AT) ([d86f29c](https://github.com/call518/Squid-Proxy-Docker/commit/d86f29c5a16325afe1c9b2d10a288b907f92970e))
+
 ## [1.0.7](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.6...1.0.7) - 2026-12-11
 
 - Add BYPASS\_DST to intercept script and document system-wide proxy setup ([d3c5d8e](https://github.com/call518/Squid-Proxy-Docker/commit/d3c5d8e6b0230879bacfe9712f799c3ce97e58c7))
