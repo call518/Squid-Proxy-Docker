@@ -9,7 +9,9 @@ import pytest
 from helpers import REPO_DIR, TESTS_DIR, Squid, run
 
 
-@pytest.mark.parametrize("script", ["generate-ca.sh", "iptables-intercept.example.sh"])
+@pytest.mark.parametrize(
+    "script", ["generate-ca.sh", "iptables-intercept.example.sh", "iptables-policy-route.example.sh"]
+)
 def test_bash_syntax(script: str) -> None:
     result = run(["bash", "-n", str(REPO_DIR / script)])
     assert result.returncode == 0, result.stderr

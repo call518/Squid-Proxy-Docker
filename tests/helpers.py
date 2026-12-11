@@ -203,6 +203,23 @@ def client(
     return run(args).stdout
 
 
+def apply_rules(network: str, env: str = "") -> str:
+    """Run iptables-intercept.example.sh with LAN_IF=eth0 (plus env) in a network namespace.
+
+    Returns the resulting nat PREROUTING and OUTPUT rules.
+    """
+    result = run(
+        [
+            "docker", "run", "--rm", "--network", network, "--cap-add", "NET_ADMIN",
+            "-v", f"{REPO_DIR / 'iptables-intercept.example.sh'}:/ipt.sh:ro",
+            CLIENT_IMAGE, "bash", "-c",
+            f"LAN_IF=eth0 {env} /ipt.sh && iptables -t nat -S PREROUTING && iptables -t nat -S OUTPUT",
+        ]
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
 def is_squid_issuer(issuer_line: str) -> bool:
     """True if a curl 'issuer:' line names the local Squid CA."""
     return re.search(re.escape(SQUID_CA_CN), issuer_line) is not None

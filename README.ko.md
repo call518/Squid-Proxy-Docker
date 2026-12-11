@@ -72,6 +72,7 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `modes/ssl-bump.conf` | `SSL_BUMP_MODE=splice`/`bump`용 포트와 SSL-Bump 규칙 |
 | `entrypoint.sh` | 컨테이너 시작 스크립트입니다. `SSL_BUMP_MODE` 값을 확인하고, 모드 파일을 고르고, 인증서를 준비한 뒤 Squid를 실행합니다. |
 | `iptables-intercept.example.sh` | 투명 방식용 NAT 규칙 예시입니다. **자동으로 적용되지 않습니다.** |
+| `iptables-policy-route.example.sh` | 클라이언트의 HTTP/HTTPS를 다른 호스트의 Squid로 라우팅하는 NAT 게이트웨이용 규칙 예시입니다. **자동으로 적용되지 않습니다.** [Squid를 다른 호스트에 둘 때](#squid를-다른-호스트에-둘-때-정책-라우팅) 참고 |
 | `generate-ca.sh` | SSL-Bump: `certs/`에 로컬 CA를 만듭니다. 기존 CA는 덮어쓰지 않습니다. |
 | `ssl-bump-domains.list` | SSL-Bump: **항상 복호화**할 사이트 |
 | `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
@@ -229,6 +230,70 @@ tail -n 3 logs/access.log    # ... ORIGINAL_DST 항목
 - 규칙은 재부팅하면 **사라집니다.** `iptables-save`, `netfilter-persistent` 등 배포판 도구로 저장하세요.
 - 규칙을 지우려면 같은 `iptables` 명령을 `-A` 대신 `-D`로 실행합니다. 현재 규칙은 `sudo iptables -t nat -S`, `sudo iptables -t mangle -S`로 확인합니다.
 - 명시적 방식만 쓰도록 되돌리려면 규칙을 지운 뒤 `docker compose up -d`를 실행합니다.
+
+### Squid를 다른 호스트에 둘 때 (정책 라우팅)
+
+NAT 게이트웨이(라우터)가 클라이언트 트래픽을 처리하고 Squid는 별도 호스트에서 돌 때 씁니다. 클라이언트는 설정이 필요 없고, HTTP/HTTPS 제어는 게이트웨이에서만 합니다.
+
+```
+클라이언트 ──▶ NAT 게이트웨이 ──(TCP 80/443, 주소 그대로 라우팅)──▶ Squid 호스트 ──▶ 인터넷
+```
+
+**게이트웨이에서 DNAT를 쓰지 않는 이유:** Squid는 원래 목적지를 자기 호스트의 커널에 물어서 알아냅니다(`SO_ORIGINAL_DST`). 게이트웨이에서 DNAT하면 그 기록이 게이트웨이에만 남아서, Squid가 어디로 접속해야 할지 알 수 없습니다. 정책 라우팅에서는 게이트웨이가 주소를 바꾸지 않고, 표시한 패킷을 Squid 호스트에게 다음 경로(next hop)로 넘깁니다. 리디렉트는 Squid 호스트가 직접 합니다.
+
+**조건:** Squid 호스트는 게이트웨이 인터페이스 중 하나와 같은 서브넷(L2)에 있어야 합니다. 다음 경로는 직접 닿을 수 있어야 하기 때문입니다. 라우터를 건너야 하면 GRE 같은 터널이 필요하며, 이 저장소에는 그 예시가 없습니다.
+
+**1. Squid 호스트** (host 네트워크를 쓰는 Linux, 최초 1회): 위 1~2단계대로 투명 방식으로 띄우고, `LAN_IF`는 게이트웨이 쪽 인터페이스로 지정합니다. 기본 경로(또는 클라이언트 대역으로 가는 경로)는 게이트웨이를 가리켜야 합니다.
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.intercept.yaml up -d
+sudo LAN_IF=eth0 ./iptables-intercept.example.sh
+```
+
+**2. 게이트웨이** (`iptables-policy-route.example.sh`를 먼저 검토하고 게이트웨이에 복사한 뒤 root로 실행).
+
+스크립트 설정은 환경 변수로 넘깁니다. 같은 줄에서 명령 앞에 붙이며, 스크립트 파일은 수정하지 않습니다. `LAN_IF`와 `PROXY_IP`는 필수입니다. 모든 값은 먼저 검사합니다. 값이 빠졌거나 형식이 틀리면(없는 인터페이스, IPv4 주소나 CIDR이 아닌 값) 이유와 사용법을 출력하고, 아무것도 바꾸지 않은 채 멈춥니다.
+
+| 변수 | 값 | 확인 방법 |
+|---|---|---|
+| `LAN_IF` (필수) | 게이트웨이의 클라이언트 쪽 인터페이스. 클라이언트의 기본 게이트웨이 주소가 붙어 있는 인터페이스입니다. 게이트웨이에 실제로 있어야 합니다 | 게이트웨이에서 `ip -br addr` |
+| `PROXY_IP` (필수) | Squid 호스트의 IPv4 주소. 게이트웨이 인터페이스 중 하나와 같은 서브넷이어야 합니다 | Squid 호스트에서 `ip -br addr` |
+| `BYPASS_DST` | Squid로 보내지 않을 목적지 CIDR, 공백으로 구분. 예외를 두지 않으려면 `none`. 기본값: `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`(사설 대역) | |
+| `FWMARK`, `TABLE` | 패킷 표시 값과 라우팅 테이블 번호(양의 10진수). 기본값: `2`, `201` | |
+
+예시: 게이트웨이의 `eth0`은 인터넷 쪽, `eth1`(`192.168.10.1/24`)은 클라이언트의 게이트웨이이고, Squid 호스트는 `192.168.10.20`입니다.
+
+```bash
+sudo sysctl -w net.ipv4.ip_forward=1
+
+# 이어서 Squid 호스트 위치에 따라 둘 중 하나만 실행:
+# (a) Squid 호스트가 클라이언트 LAN(LAN_IF와 같은 서브넷)에 있을 때: 클라이언트에게 ICMP redirect를 보내지 않음
+sudo sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.eth1.send_redirects=0
+# (b) Squid 호스트가 게이트웨이의 다른 인터페이스(여기서는 eth2) 쪽에 있을 때: 그 인터페이스의 역경로 검사를 느슨하게
+sudo sysctl -w net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.eth2.rp_filter=2
+
+sudo LAN_IF=eth1 PROXY_IP=192.168.10.20 ./iptables-policy-route.example.sh
+```
+
+적용이 끝나면 스크립트가 상태(아래 `status`)를 출력합니다. 값을 바꿔 다시 실행하면 이전 규칙에 덧붙이지 않고 새 규칙으로 바꿉니다.
+
+게이트웨이에서 확인과 삭제:
+
+```bash
+# 규칙, 경로, sysctl 표시. 끝에 "RESULT: OK", 또는 "RESULT: NOT OK"와 MISSING 항목(종료 코드 1)
+sudo ./iptables-policy-route.example.sh status
+# 규칙 삭제
+sudo ./iptables-policy-route.example.sh remove
+```
+
+`status`는 규칙마다 패킷 수(`pkts`)도 보여 줍니다. 클라이언트에서 웹 페이지를 열 때 MARK 규칙의 수가 늘면 트래픽이 Squid로 라우팅되고 있는 것입니다. `status`와 `remove`에는 `LAN_IF`와 `PROXY_IP`가 필요 없습니다. 다만 적용할 때 `FWMARK`나 `TABLE`을 바꿨다면 같은 값을 넘기세요.
+
+스크립트가 하는 일:
+- `LAN_IF`로 들어온 TCP 80/443에 표시를 붙이고, 표시된 패킷을 `PROXY_IP`로 라우팅합니다(`ip rule` + 라우팅 테이블 `TABLE`, 기본 201). iptables 규칙은 `PREROUTING`에서 넘어가는 전용 mangle 체인 `SQUID_POLICY_ROUTE`에 둡니다. 다시 실행하거나 `remove`할 때 이 체인으로 기존 규칙을 찾습니다. 라우팅 테이블 `TABLE`은 이 스크립트 전용으로 써야 합니다.
+- Squid 자신의 트래픽(`-s PROXY_IP`)과 `BYPASS_DST`의 목적지(기본값은 사설 대역이라 내부 서버에는 직접 접속)는 제외합니다.
+- 위의 `sysctl` 값은 설정하지 않으며, 규칙은 재부팅하면 사라집니다.
+
+클라이언트는 Squid가 허용하는 대역(`squid.conf`의 `localnet` ACL, 기본은 사설 대역)에 있어야 합니다. 게이트웨이가 주소를 바꾸지 않으므로 Squid 로그에는 클라이언트 자신의 주소가 찍힙니다.
 
 ## 포트
 
@@ -434,11 +499,12 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_splice.py` | bump 목록만 복호화 |
 | `test_ports.py` | 8443 포트는 기본 거부, `squid.conf.template` 샘플 주석 해제 시 허용 |
 | `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
+| `test_policy_route.py` | `iptables-policy-route.example.sh`: 게이트웨이 컨테이너 뒤의 프록시 설정 없는 클라이언트가 별도 Squid 컨테이너를 거침. Squid가 클라이언트 LAN에 있는 경우(`off`, `bump`)와 별도 네트워크에 있는 경우(`off`). Squid가 클라이언트 자신의 주소를 보고 `ORIGINAL_DST`를 기록하며 캐시함. 규칙 순서, `BYPASS_DST` 기본값과 `none`, 다시 실행하면 규칙을 바꾸는지, `status`(`ip_forward`가 꺼진 경우 포함)와 `remove`, 잘못된 값이면 규칙을 추가하기 전에 멈추는지도 확인 |
 | `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
 | `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
 
-다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우
+다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우. 정책 라우팅 테스트는 별도 장비나 VM이 아니라 Docker 네트워크 위의 컨테이너로 합니다.
 
 ## 릴리스와 CHANGELOG
 
@@ -495,4 +561,5 @@ git push origin main 1.1.0
 - SSL-Bump는 모든 클라이언트가 CA를 신뢰해야 합니다. 인증서 고정을 쓰는 앱은 복호화할 수 없으므로 splice해야 합니다.
 - 투명 방식은 TCP만 처리합니다. HTTP/3(QUIC, UDP 443)는 리디렉트되지 않고 프록시를 우회합니다.
 - 투명 방식은 Linux 호스트의 host 네트워크와, 직접 관리하는 iptables 규칙이 필요합니다.
+- Squid를 다른 호스트에 둘 때는 Squid 호스트가 게이트웨이와 같은 서브넷에 있어야 합니다. 터널(GRE) 예시는 없습니다.
 - 이미지 자체의 `CMD`(`Dockerfile`)는 `entrypoint.sh`를 실행하지 않으므로 모드를 선택하지 않습니다. 반드시 `docker compose`로 시작하세요.

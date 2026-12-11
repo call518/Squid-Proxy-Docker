@@ -11,24 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import CLIENT_IMAGE, REPO_DIR, URL_HTTP, URL_HTTPS, Squid, client, is_squid_issuer, lines, results_for, run
-
-
-def apply_rules(network: str, env: str = "") -> str:
-    """Run the example script with LAN_IF=eth0 (plus env) in a network namespace.
-
-    Returns the resulting nat PREROUTING and OUTPUT rules.
-    """
-    result = run(
-        [
-            "docker", "run", "--rm", "--network", network, "--cap-add", "NET_ADMIN",
-            "-v", f"{REPO_DIR / 'iptables-intercept.example.sh'}:/ipt.sh:ro",
-            CLIENT_IMAGE, "bash", "-c",
-            f"LAN_IF=eth0 {env} /ipt.sh && iptables -t nat -S PREROUTING && iptables -t nat -S OUTPUT",
-        ]
-    )  # fmt: skip
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout
+from helpers import URL_HTTP, URL_HTTPS, Squid, apply_rules, client, is_squid_issuer, lines, results_for
 
 
 def rule_index(rules: list[str], *parts: str) -> int:

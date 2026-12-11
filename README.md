@@ -72,6 +72,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `modes/ssl-bump.conf` | Ports and SSL-Bump rules for `SSL_BUMP_MODE=splice` and `bump`. |
 | `entrypoint.sh` | Container start script. Validates `SSL_BUMP_MODE`, selects the mode file, prepares certificates, then starts Squid. |
 | `iptables-intercept.example.sh` | Example NAT rules for transparent mode. They are **not applied automatically**. |
+| `iptables-policy-route.example.sh` | Example rules for a NAT gateway that routes clients' HTTP/HTTPS to Squid on another host. **Not applied automatically.** See [Squid on another host](#squid-on-another-host-policy-routing). |
 | `generate-ca.sh` | SSL-Bump: creates the local CA in `certs/`. It refuses to overwrite an existing CA. |
 | `ssl-bump-domains.list` | SSL-Bump: sites that are **always decrypted**. |
 | `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
@@ -227,6 +228,70 @@ tail -n 3 logs/access.log    # ... ORIGINAL_DST entries
 - The rules are **not persistent** across reboots. Save them with your distribution's tool, e.g. `iptables-save` or `netfilter-persistent`.
 - To remove a rule, run the same `iptables` command with `-D` instead of `-A`. List the current rules with `sudo iptables -t nat -S` and `sudo iptables -t mangle -S`.
 - To go back to explicit-only mode: remove the rules, then run `docker compose up -d`.
+
+### Squid on another host (policy routing)
+
+Use this when a NAT gateway (router) carries the clients' traffic and Squid runs on a separate host. Clients need no settings, and HTTP/HTTPS is controlled on the gateway only.
+
+```
+clients ──▶ NAT gateway ──(TCP 80/443, routed unchanged)──▶ Squid host ──▶ Internet
+```
+
+**Why not DNAT on the gateway:** Squid finds the original destination by asking its own host's kernel (`SO_ORIGINAL_DST`). After a DNAT on the gateway, that record exists only on the gateway, so Squid cannot tell where to connect. With policy routing, the gateway does not change the addresses: it forwards the marked packets to the Squid host as the next hop, and the Squid host redirects them itself.
+
+**Requirement:** the Squid host must be in the same subnet as one of the gateway's interfaces (L2), because a next hop must be directly reachable. Across routers, a tunnel such as GRE is needed; this repository has no example for that.
+
+**1. Squid host** (Linux with host networking, once): start in transparent mode as in steps 1–2 above, with `LAN_IF` = the interface that faces the gateway. Its default route (or a route to the client networks) must point to the gateway.
+
+```bash
+docker compose -f docker-compose.yaml -f docker-compose.intercept.yaml up -d
+sudo LAN_IF=eth0 ./iptables-intercept.example.sh
+```
+
+**2. Gateway** (review `iptables-policy-route.example.sh` first, copy it to the gateway, run as root).
+
+The script takes its settings as environment variables, given in front of the command on the same line. Do not edit the script for them. `LAN_IF` and `PROXY_IP` are required. All values are checked first: if one is missing or malformed (unknown interface, not an IPv4 address or CIDR), the script prints the reason and a usage line and stops before changing anything.
+
+| Variable | Value | How to find it |
+|---|---|---|
+| `LAN_IF` (required) | The gateway's client-side interface: the one that holds the clients' default gateway address. Must exist on the gateway | `ip -br addr` on the gateway |
+| `PROXY_IP` (required) | The Squid host's IPv4 address, in the same subnet as one of the gateway's interfaces | `ip -br addr` on the Squid host |
+| `BYPASS_DST` | Destination CIDRs not sent to Squid, space-separated; `none` for no exceptions. Default: `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16` (private ranges) | |
+| `FWMARK`, `TABLE` | Packet mark and routing table number (positive decimal numbers). Defaults: `2`, `201` | |
+
+Example: the gateway's `eth0` faces the Internet, `eth1` (`192.168.10.1/24`) is the clients' gateway, and the Squid host is `192.168.10.20`.
+
+```bash
+sudo sysctl -w net.ipv4.ip_forward=1
+
+# Then ONE of the following, depending on where the Squid host is:
+# (a) Squid host on the client LAN (same subnet as LAN_IF): stop ICMP redirects to the clients
+sudo sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.eth1.send_redirects=0
+# (b) Squid host on another gateway interface (here eth2): loose reverse-path filtering there
+sudo sysctl -w net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.eth2.rp_filter=2
+
+sudo LAN_IF=eth1 PROXY_IP=192.168.10.20 ./iptables-policy-route.example.sh
+```
+
+After applying, the script prints the status (below). Running it again with changed values replaces the previous rules instead of adding to them.
+
+Check and remove on the gateway:
+
+```bash
+# Rules, routes and sysctls; ends with "RESULT: OK", or "RESULT: NOT OK" and the MISSING items (exit status 1)
+sudo ./iptables-policy-route.example.sh status
+# Delete the rules
+sudo ./iptables-policy-route.example.sh remove
+```
+
+`status` also shows packet counters (`pkts`) for each rule: if the MARK rule's counter rises while a client opens a web page, the traffic is being routed to Squid. `status` and `remove` need no `LAN_IF` or `PROXY_IP`, but use the same `FWMARK` and `TABLE` as when applying, if those were changed.
+
+The script:
+- Marks TCP 80/443 arriving on `LAN_IF` and routes marked packets via `PROXY_IP` (`ip rule` + routing table `TABLE`, default 201). The iptables rules are kept in their own mangle chain, `SQUID_POLICY_ROUTE`, jumped to from `PREROUTING`; that is how a re-run or `remove` finds them. Routing table `TABLE` must be used by this script only.
+- Leaves out Squid's own traffic (`-s PROXY_IP`) and destinations in `BYPASS_DST` (by default the private ranges, so internal servers are reached directly).
+- Does not set the `sysctl` values above, and its rules are not persistent (they are lost on reboot).
+
+Clients must be in a range that Squid allows (the `localnet` ACL in `squid.conf`; private ranges by default). Squid logs the client's own address, because the gateway does not translate it.
 
 ## Ports
 
@@ -432,11 +497,12 @@ uv run pytest tests/test_off.py  # one file
 | `test_splice.py` | Only the bump list is decrypted. |
 | `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf.template` sample is uncommented. |
 | `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, direct access to 13129/13130 is blocked, and `BYPASS_DST` destinations (127.0.0.1 by default) are not intercepted. |
+| `test_policy_route.py` | `iptables-policy-route.example.sh`: a client with no proxy settings behind a gateway container reaches a separate Squid container, with Squid on the client LAN (`off`, `bump`) and on its own network (`off`). Squid sees the client's own address, logs `ORIGINAL_DST` and caches. Also the rule order, the `BYPASS_DST` default and `none`, that a re-run replaces the rules, `status` (including a missing `ip_forward`) and `remove`, and that invalid values stop the script before any rule is added. |
 | `test_logrotate.py` | `squid-openssl -k rotate` works while Squid runs in the foreground, and the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes). |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
 | `test_changelog.py` | `scripts/generate_changelog.py` against a faked Git history (no Docker needed). |
 
-Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host.
+Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host. The policy-routing tests use containers on Docker networks, not separate machines or VMs.
 
 ## Releases and CHANGELOG
 
@@ -493,4 +559,5 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 - SSL-Bump requires every client to trust the CA. Apps that use certificate pinning cannot be decrypted and must be spliced.
 - Transparent mode handles TCP only. HTTP/3 (QUIC, UDP 443) is not redirected and bypasses the proxy.
 - Transparent mode needs host networking on a Linux host, and iptables rules that you manage yourself.
+- With Squid on another host, the Squid host must be in the same subnet as the gateway. There is no tunnel (GRE) example.
 - The image's built-in `CMD` (from `Dockerfile`) does not run `entrypoint.sh`, so it does not select a mode. Start the proxy through `docker compose`.
