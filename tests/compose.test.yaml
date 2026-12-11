@@ -1,8 +1,8 @@
-# Test override used by tests/run-tests.sh. Not for deployment.
+# Test override used by the pytest suite (tests/helpers.py). Not for deployment.
 # Layered on top of the real docker-compose.yaml, so the tests exercise the
 # real service definition. Changes only what isolation requires: no fixed
 # container name, no published ports, temporary data/logs/CA/lists, and a
-# dedicated network. All SQT_* variables are set by tests/lib.sh.
+# dedicated network. All SQT_* variables are set by Squid.configure().
 services:
   squid-container:
     container_name: !reset null
@@ -10,6 +10,7 @@ services:
     ports: !reset []
     environment:
       - SSL_BUMP_MODE=${SQT_MODE}
+      - LOG_ROTATE_AT=${SQT_LOG_ROTATE_AT}
     networks: [sqt]
     volumes:
       - ${SQT_SQUID_CONF}:/etc/squid/squid.conf:ro

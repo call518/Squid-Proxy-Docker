@@ -76,7 +76,7 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
 | `certs/` | SSL-Bump: CA 인증서와 키 (git 제외) |
 | `data/` | 디스크 캐시 (git 제외) |
-| `logs/` | `access.log`, `cache.log` (git 제외) |
+| `logs/` | `access.log`, `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
@@ -388,6 +388,9 @@ docker compose restart
 | 컨테이너 출력 | `docker logs Squad-Proxy` |
 | 접근 / 캐시 로그 | `logs/access.log`, `logs/cache.log` |
 | 이미지 빌드 | `./build-squid-docker-image.sh` (Docker Hub push 전에 확인을 묻습니다) |
+| 로그 즉시 회전 | `docker exec Squad-Proxy squid-openssl -k rotate` |
+
+**로그 회전:** 컨테이너가 `docker-compose.yaml`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너의 `TZ` 기준)에 하루 한 번 `access.log`와 `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
 
 **`access.log` 읽는 법:** 마지막 필드는 `<캐시 결과>:<가져온 방법>`입니다.
 
@@ -410,8 +413,8 @@ SSL-Bump에서 복호화된 HTTPS 연결은 `CONNECT` 줄 다음에 `GET https:/
 
 ```bash
 uv sync                          # 최초 1회: pytest가 들어 있는 .venv 생성
-uv run pytest                    # 전체 테스트 (약 3분)
-uv run pytest -m "not clients"   # 클라이언트 이미지 검사 제외 (추가 이미지 내려받기 없음)
+uv run pytest                    # 전체 테스트 (약 6분, 첫 실행은 이미지 약 1.5GB를 받느라 더 걸림)
+uv run pytest -m "not clients"   # 클라이언트 이미지 검사 제외 (추가 이미지 내려받기 없음, 약 4~5분)
 uv run pytest tests/test_off.py  # 파일 하나만
 ```
 
@@ -421,12 +424,13 @@ uv run pytest tests/test_off.py  # 파일 하나만
 |---|---|
 | `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), 테스트 override의 유효성 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
-| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`와 CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
+| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`나 `LOG_ROTATE_AT`, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. `reconfigure` 정상 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
 | `test_splice.py` | bump 목록만 복호화 |
 | `test_ports.py` | 8443 포트는 기본 거부, `squid.conf` 샘플 주석 해제 시 허용 |
-| `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단 |
+| `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
+| `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
 | `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
 
@@ -459,6 +463,7 @@ git push origin main 1.1.0
 | 증상 | 원인 / 해결 |
 |---|---|
 | 컨테이너 종료: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | `docker-compose.yaml`의 값을 고치세요. |
+| 컨테이너 종료: `ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off'` | 시는 두 자리로 쓰세요. 예: `3:00`이 아니라 `03:00` |
 | 컨테이너 종료: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump`에는 CA가 필요합니다. `./generate-ca.sh`를 실행하거나 `SSL_BUMP_MODE=off`로 바꾸세요. |
 | 클라이언트 오류: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump가 켜져 있는데 해당 클라이언트나 도구가 CA를 신뢰하지 않습니다. [CA 신뢰 등록](#클라이언트에-ca-신뢰-등록)을 참고하세요. |
 | CA를 등록했는데도 특정 앱만 프록시를 거치면 실패 | 인증서 고정을 쓰는 앱일 가능성이 큽니다. 그 앱의 도메인을 `ssl-splice-domains.list`에 추가하고 reconfigure 하세요. |

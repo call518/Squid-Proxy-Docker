@@ -91,6 +91,7 @@ class Squid:
         squid_conf: Path | None = None,
         bump_list: Path | None = None,
         splice_list: Path | None = None,
+        log_rotate_at: str = "00:00",
     ) -> None:
         """Set the SQT_* variables; unspecified ones fall back to the defaults.
 
@@ -109,6 +110,7 @@ class Squid:
             "SQT_SQUID_CONF": str(squid_conf or REPO_DIR / "squid.conf"),
             "SQT_BUMP_LIST": str(bump_list or self.tmp / "bump.list"),
             "SQT_SPLICE_LIST": str(splice_list or self.tmp / "splice.list"),
+            "SQT_LOG_ROTATE_AT": log_rotate_at,
         }
 
     def _up(self) -> None:
@@ -116,7 +118,7 @@ class Squid:
         if result.returncode != 0:
             raise RuntimeError(f"docker compose up failed:\n{result.stderr}")
 
-    def start(self, mode: str, **kwargs: Path | None) -> None:
+    def start(self, mode: str, **kwargs: Path | str | None) -> None:
         """(Re)create the container and wait until all three ports listen."""
         self.configure(mode, **kwargs)
         self._up()
@@ -128,7 +130,7 @@ class Squid:
             time.sleep(0.5)
         raise RuntimeError(f"squid did not become ready:\n{self.logs()}")
 
-    def start_expect_exit(self, mode: str, **kwargs: Path | None) -> tuple[int, str]:
+    def start_expect_exit(self, mode: str, **kwargs: Path | str | None) -> tuple[int, str]:
         """Start a configuration that must fail; return (exit code, logs)."""
         self.configure(mode, **kwargs)
         self._up()

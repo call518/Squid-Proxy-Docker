@@ -6,6 +6,8 @@ services:
       - TZ=Asia/Seoul
       # HTTPS handling: off (no decryption, no CA) | splice | bump (need ./generate-ca.sh)
       - SSL_BUMP_MODE=bump
+      # Daily log rotation time (HH:MM, TZ above) | off; files kept: logfile_rotate in squid.conf
+      - LOG_ROTATE_AT=00:00
     container_name: Squad-Proxy
     command: ["/bin/sh", "/usr/local/bin/squid-entrypoint.sh"]
     ports:

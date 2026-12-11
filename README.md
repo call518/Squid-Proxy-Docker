@@ -76,7 +76,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
 | `certs/` | SSL-Bump: CA certificate and key. Ignored by git. |
 | `data/` | Disk cache. Ignored by git. |
-| `logs/` | `access.log` and `cache.log`. Ignored by git. |
+| `logs/` | `access.log` and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
@@ -386,6 +386,9 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | Container output | `docker logs Squad-Proxy` |
 | Access / cache logs | `logs/access.log`, `logs/cache.log` |
 | Build the image | `./build-squid-docker-image.sh` (it asks before pushing to Docker Hub) |
+| Rotate the logs now | `docker exec Squad-Proxy squid-openssl -k rotate` |
+
+**Log rotation:** the container rotates `access.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `docker-compose.yaml` (default `00:00`, in the container's `TZ`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
 
 **Reading `access.log`:** the last field is `<cache result>:<how it was fetched>`.
 
@@ -408,8 +411,8 @@ Integration tests in `tests/` start the real `docker-compose.yaml` service in ea
 
 ```bash
 uv sync                          # once: creates .venv with pytest
-uv run pytest                    # all tests (about 3 minutes)
-uv run pytest -m "not clients"   # skip the client-image checks (no extra image pulls)
+uv run pytest                    # all tests (about 6 minutes; the first run also pulls about 1.5 GB of images)
+uv run pytest -m "not clients"   # skip the client-image checks (no extra image pulls; about 4-5 minutes)
 uv run pytest tests/test_off.py  # one file
 ```
 
@@ -419,12 +422,13 @@ uv run pytest tests/test_off.py  # one file
 |---|---|
 | `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports) and the test override. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
-| `test_errors.py` | An invalid `SSL_BUMP_MODE`, and `bump` without a CA, both exit with a clear message. |
+| `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, and `bump` without a CA, all exit with a clear message. |
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. `reconfigure` works. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
 | `test_splice.py` | Only the bump list is decrypted. |
 | `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf` sample is uncommented. |
-| `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, and direct access to 13129/13130 is blocked. |
+| `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, direct access to 13129/13130 is blocked, and `BYPASS_DST` destinations (127.0.0.1 by default) are not intercepted. |
+| `test_logrotate.py` | `squid-openssl -k rotate` works while Squid runs in the foreground, and the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes). |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
 | `test_changelog.py` | `scripts/generate_changelog.py` against a faked Git history (no Docker needed). |
 
@@ -457,6 +461,7 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 | Symptom | Cause / Fix |
 |---|---|
 | Container exits: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | Fix the value in `docker-compose.yaml`. |
+| Container exits: `ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off'` | Use two-digit hours, for example `03:00`, not `3:00`. |
 | Container exits: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump` need the CA. Run `./generate-ca.sh`, or set `SSL_BUMP_MODE=off`. |
 | Client error: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump is on and that client or tool does not trust the CA. See [Trusting the CA on clients](#trusting-the-ca-on-clients). |
 | An app fails through the proxy even though the CA is trusted | The app probably pins certificates. Add its domains to `ssl-splice-domains.list`, then reconfigure. |

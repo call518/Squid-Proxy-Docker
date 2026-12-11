@@ -9,9 +9,14 @@
 #                           ssl-splice-domains.list
 #                  splice/bump need the CA in /etc/squid/certs (./generate-ca.sh).
 #                  Default: off
+#   LOG_ROTATE_AT  HH:MM (container local time, see TZ) at which the logs are
+#                  rotated daily with "squid -k rotate"; squid.conf
+#                  logfile_rotate sets how many old files are kept.
+#                  off = no rotation. Default: 00:00
 set -eu
 
 SSL_BUMP_MODE="${SSL_BUMP_MODE:-off}"
+LOG_ROTATE_AT="${LOG_ROTATE_AT:-00:00}"
 CA_CERT=/etc/squid/certs/squid-ca.crt
 CA_KEY=/etc/squid/certs/squid-ca.key
 STATE_DIR=/var/lib/squid
@@ -51,8 +56,43 @@ case "${SSL_BUMP_MODE}" in
 esac
 echo "SSL_BUMP_MODE: ${SSL_BUMP_MODE}"
 
+case "${LOG_ROTATE_AT}" in
+    off) ;;
+    [0-2][0-9]:[0-5][0-9])
+        if ! date -d "today ${LOG_ROTATE_AT}" >/dev/null 2>&1; then
+            echo "ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off' (got '${LOG_ROTATE_AT}')." >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off' (got '${LOG_ROTATE_AT}')." >&2
+        exit 1
+        ;;
+esac
+
 mkdir -p /var/spool/squid /var/log/squid /run/squid
 chown -R proxy:proxy /var/spool/squid /var/log/squid /run/squid "${STATE_DIR}"
 
 /usr/sbin/squid-openssl -N -z
+
+# Daily log rotation. Runs in the background and keeps running after the exec
+# below replaces this shell with Squid.
+if [ "${LOG_ROTATE_AT}" = off ]; then
+    echo "Log rotation: off"
+else
+    echo "Log rotation: daily at ${LOG_ROTATE_AT}"
+    (
+        while :; do
+            now=$(date +%s)
+            next=$(date -d "today ${LOG_ROTATE_AT}" +%s)
+            if [ "${next}" -le "${now}" ]; then
+                next=$(date -d "tomorrow ${LOG_ROTATE_AT}" +%s)
+            fi
+            sleep $((next - now))
+            echo "Rotating logs"
+            /usr/sbin/squid-openssl -k rotate || echo "WARNING: squid -k rotate failed" >&2
+        done
+    ) &
+fi
+
 exec /usr/sbin/squid-openssl -N -d 1
