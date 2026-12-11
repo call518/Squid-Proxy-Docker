@@ -21,6 +21,7 @@ A self-hosted caching proxy built on Squid 7 (`squid-openssl`), packaged for Doc
 - [Advanced: HTTPS Caching (SSL-Bump)](#advanced-https-caching-ssl-bump)
 - [Operations](#operations)
 - [Tests](#tests)
+- [Releases and CHANGELOG](#releases-and-changelog)
 - [Troubleshooting](#troubleshooting)
 - [Security Notes](#security-notes)
 - [Limitations](#limitations)
@@ -78,6 +79,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `logs/` | `access.log` and `cache.log`. Ignored by git. |
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
+| `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
 | `domains.list`, `ips.list`, `domains.txt` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
 
 ## Quick Start (Basic Mode)
@@ -387,8 +389,31 @@ uv run pytest tests/test_off.py  # one file
 | `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf` sample is uncommented. |
 | `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, and direct access to 13129/13130 is blocked. |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
+| `test_changelog.py` | `scripts/generate_changelog.py` against a faked Git history (no Docker needed). |
 
 Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host.
+
+## Releases and CHANGELOG
+
+`CHANGELOG.md` is generated from Git history by `scripts/generate_changelog.py`:
+
+- **Releases** are tags in numeric `major.minor.patch` form, e.g. `1.1.0`.
+- Each release lists its non-merge commits, newest first. Commits that change only `CHANGELOG.md` are left out.
+- Commits after the latest tag appear only when you pass the upcoming version.
+- Dates are tag dates in UTC. Links point to the GitHub repository of the `origin` remote.
+
+**Releasing a new version** (example: `1.1.0`):
+
+```bash
+uv run python scripts/generate_changelog.py 1.1.0   # adds a 1.1.0 section with the untagged commits
+git add CHANGELOG.md && git commit -m "Update CHANGELOG for 1.1.0"
+git tag 1.1.0
+git push origin main 1.1.0
+```
+
+**Regenerating for existing tags only:** `uv run python scripts/generate_changelog.py`
+
+The script refuses a version that is not `major.minor.patch`, that is not higher than the latest tag, or that has no new commits since the latest tag.
 
 ## Troubleshooting
 

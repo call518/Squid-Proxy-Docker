@@ -21,6 +21,7 @@ Squid 7(`squid-openssl`) 기반의 자체 호스팅 캐시 프록시이며, Dock
 - [고급: HTTPS 캐시 (SSL-Bump)](#고급-https-캐시-ssl-bump)
 - [운영](#운영)
 - [테스트](#테스트)
+- [릴리스와 CHANGELOG](#릴리스와-changelog)
 - [문제 해결](#문제-해결)
 - [보안 주의 사항](#보안-주의-사항)
 - [제약 사항](#제약-사항)
@@ -78,6 +79,7 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `logs/` | `access.log`, `cache.log` (git 제외) |
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
+| `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
 | `domains.list`, `ips.list`, `domains.txt` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
 
 ## 빠른 시작 (기본 모드)
@@ -389,8 +391,31 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_ports.py` | 8443 포트는 기본 거부, `squid.conf` 샘플 주석 해제 시 허용 |
 | `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단 |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
+| `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
 
 다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우
+
+## 릴리스와 CHANGELOG
+
+`CHANGELOG.md`는 `scripts/generate_changelog.py`가 Git 이력으로 생성합니다.
+
+- **릴리스**는 숫자 `major.minor.patch` 형식의 태그입니다(예: `1.1.0`).
+- 각 릴리스에는 merge가 아닌 커밋이 최신순으로 나열됩니다. `CHANGELOG.md`만 바꾼 커밋은 제외됩니다.
+- 마지막 태그 이후의 커밋은 다음 버전을 인자로 줄 때만 포함됩니다.
+- 날짜는 태그 날짜(UTC)입니다. 링크는 `origin` 원격 저장소의 GitHub 주소를 가리킵니다.
+
+**새 버전 릴리스** (예: `1.1.0`):
+
+```bash
+uv run python scripts/generate_changelog.py 1.1.0   # 태그 없는 커밋으로 1.1.0 항목 추가
+git add CHANGELOG.md && git commit -m "Update CHANGELOG for 1.1.0"
+git tag 1.1.0
+git push origin main 1.1.0
+```
+
+**기존 태그만으로 다시 생성:** `uv run python scripts/generate_changelog.py`
+
+`major.minor.patch` 형식이 아니거나, 마지막 태그보다 높지 않거나, 마지막 태그 이후 새 커밋이 없는 버전은 거부합니다.
 
 ## 문제 해결
 

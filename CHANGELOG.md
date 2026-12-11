@@ -1,0 +1,31 @@
+# Changelog
+
+Generated from Git history by `python scripts/generate_changelog.py`.
+Each release lists its non-merge commits, newest first, except commits
+that change only CHANGELOG.md; dates are tag dates in UTC.
+
+## [1.0.5](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.4...1.0.5) - 2026-12-11
+
+- Fix cache/log permission errors and pin squid-openssl image to 7.7 ([bc6f3d6](https://github.com/call518/Squid-Proxy-Docker/commit/bc6f3d644bdd6c7d4acb35aece3997cec047367b))
+
+## [1.0.4](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.3...1.0.4) - 2026-12-11
+
+- Switch to custom squid-openssl image built from Ubuntu 26.04 ([88f1a71](https://github.com/call518/Squid-Proxy-Docker/commit/88f1a712dc1a0c6d7fab9bb5785b8ff22c5a13f9))
+
+## [1.0.3](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.2...1.0.3) - 2026-12-11
+
+- Update Squid Version and configurations ([31be6c7](https://github.com/call518/Squid-Proxy-Docker/commit/31be6c75a0488a6f97ea71a07cfd5a234e2ec0c8))
+
+## [1.0.2](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.1...1.0.2) - 2026-01-31
+
+- Update ([3280cb7](https://github.com/call518/Squid-Proxy-Docker/commit/3280cb770010b97fa39ecb723303d9a488841e9b))
+
+## [1.0.1](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.0...1.0.1) - 2026-01-31
+
+- Update ([8a14c64](https://github.com/call518/Squid-Proxy-Docker/commit/8a14c64ddf48c98d238d2c21d45f8ffc9a509c11))
+- Update ([3de6978](https://github.com/call518/Squid-Proxy-Docker/commit/3de6978a8585e91ec7b858224f91e1f9dec28819))
+
+## [1.0.0](https://github.com/call518/Squid-Proxy-Docker/commits/1.0.0) - 2026-01-30
+
+- Update External Port - 13128 to 3128 ([8cfd9fd](https://github.com/call518/Squid-Proxy-Docker/commit/8cfd9fdc3c571fb740183434e03abb9e217b7ce4))
+- Initial commit ([643f5f9](https://github.com/call518/Squid-Proxy-Docker/commit/643f5f9bd01c640d901e61880de9d6db5b3392c8))
