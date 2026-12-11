@@ -19,6 +19,6 @@ STOPSIGNAL SIGTERM
 
 CMD ["/bin/sh", "-ec", "\
     mkdir -p /var/spool/squid /var/log/squid /run/squid; \
-    chown proxy:proxy /var/spool/squid /var/log/squid /run/squid; \
+    chown -R proxy:proxy /var/spool/squid /var/log/squid /run/squid; \
     /usr/sbin/squid-openssl -N -z; \
     exec /usr/sbin/squid-openssl -N -d 1"]
