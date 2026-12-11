@@ -14,18 +14,39 @@ import pytest
 from helpers import CLIENT_IMAGE, REPO_DIR, URL_HTTP, URL_HTTPS, Squid, client, is_squid_issuer, lines, results_for, run
 
 
+def apply_rules(network: str, env: str = "") -> str:
+    """Run the example script with LAN_IF=eth0 (plus env) in a network namespace.
+
+    Returns the resulting nat PREROUTING and OUTPUT rules.
+    """
+    result = run(
+        [
+            "docker", "run", "--rm", "--network", network, "--cap-add", "NET_ADMIN",
+            "-v", f"{REPO_DIR / 'iptables-intercept.example.sh'}:/ipt.sh:ro",
+            CLIENT_IMAGE, "bash", "-c",
+            f"LAN_IF=eth0 {env} /ipt.sh && iptables -t nat -S PREROUTING && iptables -t nat -S OUTPUT",
+        ]
+    )  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def rule_index(rules: list[str], *parts: str) -> int:
+    """Position of the first rule containing all parts (rules are matched top-down)."""
+    return next(i for i, rule in enumerate(rules) if all(part in rule for part in parts))
+
+
 @pytest.fixture(scope="module", params=["off", "bump"])
 def intercept(request: pytest.FixtureRequest, squid: Squid, certs: Path) -> Squid:
     mode: str = request.param
     squid.start(mode, certs=certs if mode != "off" else None)
-    result = run(
-        [
-            "docker", "run", "--rm", "--network", f"container:{squid.cid}", "--cap-add", "NET_ADMIN",
-            "-v", f"{REPO_DIR / 'iptables-intercept.example.sh'}:/ipt.sh:ro",
-            CLIENT_IMAGE, "bash", "-c", "LAN_IF=eth0 /ipt.sh && iptables -t nat -S PREROUTING",
-        ]
-    )  # fmt: skip
-    assert "--dport 443 -j REDIRECT --to-ports 13130" in result.stdout, result.stdout + result.stderr
+    rules = lines(apply_rules(f"container:{squid.cid}"))
+    for chain in ("PREROUTING", "OUTPUT"):
+        chain_rules = [rule for rule in rules if rule.startswith(f"-A {chain} ")]
+        # The default BYPASS_DST (127.0.0.0/8) must be checked before any REDIRECT.
+        assert rule_index(chain_rules, "-d 127.0.0.0/8", "RETURN") < rule_index(
+            chain_rules, "--dport 443", "REDIRECT --to-ports 13130"
+        ), chain_rules
     return squid
 
 
@@ -74,6 +95,25 @@ def test_local_traffic_is_intercepted(intercept: Squid, ca_crt: Path) -> None:
     assert out == ["200 rc=0", "200 rc=0"]
     log = intercept.log_since(mark)
     assert any("ORIGINAL_DST" in line for line in log), log
+
+
+def test_local_loopback_is_not_intercepted(intercept: Squid) -> None:
+    # Nothing listens on 127.0.0.1:80 there: a direct connection is refused
+    # (curl exit 7). If it were intercepted, Squid would answer 403 instead.
+    mark = intercept.log_mark()
+    out = client("curl_code http://127.0.0.1/", network=f"container:{intercept.cid}")
+    assert out.strip() == "000 rc=7"
+    assert not [line for line in intercept.log_since(mark) if "127.0.0.1" in line]
+
+
+def test_custom_bypass_cidrs_return_before_redirect(client_image: None) -> None:
+    # Rule generation only, in a throwaway client container's own namespace.
+    rules = lines(apply_rules("bridge", 'BYPASS_DST="127.0.0.0/8 10.0.0.0/8 192.168.0.0/16"'))
+    for chain in ("PREROUTING", "OUTPUT"):
+        chain_rules = [rule for rule in rules if rule.startswith(f"-A {chain} ")]
+        redirect = rule_index(chain_rules, "--dport 80", "REDIRECT")
+        for cidr in ("127.0.0.0/8", "10.0.0.0/8", "192.168.0.0/16"):
+            assert rule_index(chain_rules, f"-d {cidr}", "RETURN") < redirect, chain_rules
 
 
 def test_direct_access_blocked_except_explicit_port(intercept: Squid) -> None:

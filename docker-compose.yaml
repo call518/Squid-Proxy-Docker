@@ -5,7 +5,7 @@ services:
     environment:
       - TZ=Asia/Seoul
       # HTTPS handling: off (no decryption, no CA) | splice | bump (need ./generate-ca.sh)
-      - SSL_BUMP_MODE=off
+      - SSL_BUMP_MODE=bump
     container_name: Squad-Proxy
     command: ["/bin/sh", "/usr/local/bin/squid-entrypoint.sh"]
     ports:

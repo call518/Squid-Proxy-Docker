@@ -130,6 +130,34 @@ export https_proxy=http://PROXY_HOST:13128   # 여기서도 스킴은 http://
 export no_proxy=localhost,127.0.0.1
 ```
 
+**모든 사용자에게 영구 적용 (권장):** 설정을 새 파일 `/etc/profile.d/proxy.sh`에 넣습니다. `/etc/bashrc`나 `/etc/profile`은 고치지 마세요. 패키지가 관리하는 파일이라서, 업데이트 때 새 버전이 `.rpmnew`로 따로 저장될 수 있습니다.
+
+```bash
+# /etc/profile.d/proxy.sh
+PROXY_URL="http://PROXY_HOST:13128"
+NO_PROXY_LIST="localhost,127.0.0.1"
+export http_proxy="$PROXY_URL" https_proxy="$PROXY_URL" no_proxy="$NO_PROXY_LIST"
+export HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" NO_PROXY="$NO_PROXY_LIST"
+unset PROXY_URL NO_PROXY_LIST
+```
+
+- 소문자와 대문자 이름을 모두 설정합니다. 도구마다 읽는 이름이 다릅니다. 예를 들어 curl은 `http_proxy`는 읽지만 `HTTP_PROXY`는 무시합니다.
+- 새 셸부터 적용됩니다(다시 로그인하거나 새 터미널을 엽니다). `env | grep -i _proxy`로 확인합니다.
+- 이 파일을 읽는 셸:
+
+  | 배포판 | 로그인 셸 | 비로그인 셸 |
+  |---|---|---|
+  | RHEL / Rocky / Alma | 예, `/etc/profile`이 읽음 | 예, `/etc/bashrc`가 읽음 |
+  | Debian / Ubuntu | 예, `/etc/profile`이 읽음 | 아니요, `/etc/bash.bashrc`는 읽지 않음 |
+
+  Debian/Ubuntu에서는 `/etc/environment`에도 같은 값을 넣으세요. 이 파일은 `export` 없이 `KEY=VALUE` 형식으로 씁니다.
+- 셸 설정이 적용되지 않는 곳:
+  - `sudo`는 기본적으로 이 변수들을 지웁니다. 패키지 관리자의 자체 설정(아래 apt, dnf)을 쓰거나, `visudo`로 `env_keep`에 추가하세요.
+  - Docker 데몬 같은 systemd 서비스는 drop-in 파일에 `Environment=`를 넣어야 합니다(`systemctl edit <서비스>`).
+  - cron 작업은 crontab 안에 변수를 직접 적어야 합니다.
+- SSL-Bump를 쓴다면 그 머신에 [CA를 먼저 신뢰 등록](#클라이언트에-ca-신뢰-등록)하세요. 그렇지 않으면 프록시를 쓰는 모든 프로그램에서 HTTPS가 실패합니다.
+- 프록시가 돌고 있는 호스트 자신에는 설정하지 마세요.
+
 **apt** (`/etc/apt/apt.conf.d/95proxy`):
 
 ```
@@ -171,10 +199,19 @@ sudo ./iptables-intercept.example.sh
 sudo LAN_IF=eth1 ./iptables-intercept.example.sh
 ```
 
-스크립트는 세 가지를 합니다.
+스크립트는 네 가지를 합니다.
 - TCP 80 → 13129, TCP 443 → 13130으로 리디렉트합니다.
+- `BYPASS_DST`에 있는 목적지는 건드리지 않습니다(기본값 `127.0.0.0/8`). 이 예외가 없으면 프록시 호스트의 80/443 포트에서 돌고 있는 로컬 서비스로 가는 요청까지 Squid로 넘어가서 403으로 거부됩니다.
 - Squid 자신이 내보내는 트래픽은 `proxy` 사용자의 uid(13)로 구분해 리디렉트에서 제외합니다. 그래야 Squid로 되돌아오지 않습니다.
 - 다른 장비에서 13129/13130으로 직접 접속하는 것을 차단합니다.
+
+**예외 (`BYPASS_DST`):** 투명 방식에서는 `no_proxy` 같은 클라이언트 설정이 아무 효과가 없습니다. 규칙에 걸리는 트래픽은 모두 리디렉트되기 때문입니다. `BYPASS_DST`가 그 역할을 대신합니다. 가로채지 않을 목적지를 CIDR로, 공백으로 구분해 적습니다. 예를 들어 내부 서버에는 직접 접속하게 하려면:
+
+```bash
+sudo BYPASS_DST="127.0.0.0/8 10.0.0.0/8 192.168.0.0/16" LAN_IF=eth1 ./iptables-intercept.example.sh
+```
+
+값을 직접 지정할 때도 `127.0.0.0/8`은 목록에 남겨 두세요.
 
 **3. 확인** (프록시 설정이 없는 클라이언트에서):
 

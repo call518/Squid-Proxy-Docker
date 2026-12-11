@@ -7,12 +7,18 @@
 #              clients' gateway (leave empty to skip gateway rules)
 #   PROXY_UID  uid Squid runs as (proxy = 13 in the image); its own outgoing
 #              traffic must not be redirected back to itself
+#   BYPASS_DST space-separated destination CIDRs that are never intercepted
+#              (the transparent-mode equivalent of no_proxy). Default
+#              127.0.0.0/8, so local services on 80/443 stay reachable. Add
+#              internal networks if they should be reached directly, e.g.
+#              BYPASS_DST="127.0.0.0/8 10.0.0.0/8 192.168.0.0/16"
 #
 # Remove rules by re-running the same commands with -D instead of -A.
 set -euo pipefail
 
 LAN_IF="${LAN_IF:-}"
 PROXY_UID="${PROXY_UID:-13}"
+BYPASS_DST="${BYPASS_DST:-127.0.0.0/8}"
 
 # Block direct client connections to the intercept ports: they must only be
 # reached through NAT redirection (mangle runs before nat REDIRECT).
@@ -20,6 +26,15 @@ PROXY_UID="${PROXY_UID:-13}"
 # the already rewritten port) working.
 iptables -t mangle -A PREROUTING ! -i lo -p tcp --dport 13129 -j DROP
 iptables -t mangle -A PREROUTING ! -i lo -p tcp --dport 13130 -j DROP
+
+# Destinations that are never intercepted. These RETURN rules must come before
+# the REDIRECT rules below, because the first matching rule wins.
+for dst in ${BYPASS_DST}; do
+    if [[ -n "${LAN_IF}" ]]; then
+        iptables -t nat -A PREROUTING -i "${LAN_IF}" -d "${dst}" -j RETURN
+    fi
+    iptables -t nat -A OUTPUT -d "${dst}" -j RETURN
+done
 
 # Clients that use this host as gateway.
 if [[ -n "${LAN_IF}" ]]; then

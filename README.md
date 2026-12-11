@@ -130,6 +130,34 @@ export https_proxy=http://PROXY_HOST:13128   # the scheme is http:// here too
 export no_proxy=localhost,127.0.0.1
 ```
 
+**All users, persistent (recommended):** put the settings in a new file, `/etc/profile.d/proxy.sh`. Do not edit `/etc/bashrc` or `/etc/profile`: they are package-managed files, and updates may ship a replacement as `.rpmnew`.
+
+```bash
+# /etc/profile.d/proxy.sh
+PROXY_URL="http://PROXY_HOST:13128"
+NO_PROXY_LIST="localhost,127.0.0.1"
+export http_proxy="$PROXY_URL" https_proxy="$PROXY_URL" no_proxy="$NO_PROXY_LIST"
+export HTTP_PROXY="$PROXY_URL" HTTPS_PROXY="$PROXY_URL" NO_PROXY="$NO_PROXY_LIST"
+unset PROXY_URL NO_PROXY_LIST
+```
+
+- Set both the lowercase and the uppercase names: tools differ. For example, curl reads `http_proxy` but ignores `HTTP_PROXY`.
+- It takes effect in new shells (log in again or open a new terminal). Check with `env | grep -i _proxy`.
+- Which shells read it:
+
+  | Distribution | Login shells | Non-login shells |
+  |---|---|---|
+  | RHEL / Rocky / Alma | yes, via `/etc/profile` | yes, via `/etc/bashrc` |
+  | Debian / Ubuntu | yes, via `/etc/profile` | no, `/etc/bash.bashrc` does not read it |
+
+  On Debian/Ubuntu, also put the same values in `/etc/environment`. That file uses `KEY=VALUE` lines without `export`.
+- Not covered by shell settings:
+  - `sudo` drops these variables by default. Use the package manager's own setting (apt and dnf below), or add them to `env_keep` with `visudo`.
+  - systemd services such as the Docker daemon need `Environment=` in a drop-in (`systemctl edit <service>`).
+  - cron jobs need the variables in the crontab.
+- With SSL-Bump on, [trust the CA](#trusting-the-ca-on-clients) on the machine **first**; otherwise HTTPS fails for every program that uses the proxy.
+- Do not set this on the proxy host itself.
+
 **apt** (`/etc/apt/apt.conf.d/95proxy`):
 
 ```
@@ -169,10 +197,19 @@ sudo ./iptables-intercept.example.sh
 sudo LAN_IF=eth1 ./iptables-intercept.example.sh
 ```
 
-The script does three things:
+The script does four things:
 - Redirects TCP 80 → 13129 and TCP 443 → 13130.
+- Leaves destinations in `BYPASS_DST` alone (default `127.0.0.0/8`). Without this, local services on ports 80/443 of the proxy host would be redirected to Squid and refused with 403.
 - Excludes Squid's own outgoing traffic, by the uid of the `proxy` user (13), so that it is not redirected back to Squid.
 - Blocks direct connections to 13129/13130 from other machines.
+
+**Exceptions (`BYPASS_DST`):** in transparent mode, client settings such as `no_proxy` have no effect, because everything that matches the rules is redirected. `BYPASS_DST` is the equivalent: a space-separated list of destination CIDRs that are never intercepted. For example, to reach internal servers directly:
+
+```bash
+sudo BYPASS_DST="127.0.0.0/8 10.0.0.0/8 192.168.0.0/16" LAN_IF=eth1 ./iptables-intercept.example.sh
+```
+
+Keep `127.0.0.0/8` in the list when you set it.
 
 **3. Verify** from a client, without any proxy setting:
 
