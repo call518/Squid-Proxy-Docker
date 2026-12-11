@@ -7,6 +7,9 @@ logs/*
 certs/*
 !certs/.gitkeep
 
+# Local Squid configuration, copied from squid.conf.template
+/squid.conf
+
 # Python
 __pycache__/
 *.py[cod]

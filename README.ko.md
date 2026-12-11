@@ -66,7 +66,8 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 |---|---|
 | `docker-compose.yaml` | 기본 서비스 정의입니다. 명시적 프록시 방식이며 포트는 `13128:13128`이고, `SSL_BUMP_MODE`를 설정합니다. |
 | `docker-compose.intercept.yaml` | 투명 방식을 켜는 override 파일입니다. 컨테이너를 host 네트워크로 전환합니다. |
-| `squid.conf` | 공통 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. |
+| `squid.conf.template` | `squid.conf`의 템플릿입니다. 한 번 복사해서 씁니다. [빠른 시작](#빠른-시작-기본-모드) 참고 |
+| `squid.conf` | 템플릿에서 복사한 실제 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. git에서 제외되므로 로컬 수정이 커밋되지 않습니다. |
 | `modes/off.conf` | `SSL_BUMP_MODE=off`용 포트와 규칙 |
 | `modes/ssl-bump.conf` | `SSL_BUMP_MODE=splice`/`bump`용 포트와 SSL-Bump 규칙 |
 | `entrypoint.sh` | 컨테이너 시작 스크립트입니다. `SSL_BUMP_MODE` 값을 확인하고, 모드 파일을 고르고, 인증서를 준비한 뒤 Squid를 실행합니다. |
@@ -88,7 +89,10 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 
 **1. 프록시 시작**
 
+먼저 템플릿에서 `squid.conf`를 만듭니다(최초 1회). `docker-compose.yaml`이 `./squid.conf`를 마운트하는데, 파일이 없으면 Docker가 그 이름으로 빈 디렉터리를 만들고 Squid는 시작하지 못합니다. 저장소를 업데이트한 뒤에는 `diff squid.conf.template squid.conf`로 템플릿 변경 사항을 확인하고, 필요한 부분을 반영하세요.
+
 ```bash
+cp squid.conf.template squid.conf
 docker compose up -d
 docker logs Squad-Proxy 2>&1 | grep -E "SSL_BUMP_MODE|Accepting HTTP Socket"
 ```
@@ -418,7 +422,7 @@ uv run pytest -m "not clients"   # 클라이언트 이미지 검사 제외 (추�
 uv run pytest tests/test_off.py  # 파일 하나만
 ```
 
-**격리:** 실행마다 별도의 Compose 프로젝트와 네트워크, 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
+**격리:** 실행마다 별도의 Compose 프로젝트와 네트워크, 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 테스트는 로컬 `squid.conf`가 아니라 `squid.conf.template`을 씁니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
 
 | 파일 | 확인하는 내용 |
 |---|---|
@@ -428,7 +432,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. `reconfigure` 정상 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
 | `test_splice.py` | bump 목록만 복호화 |
-| `test_ports.py` | 8443 포트는 기본 거부, `squid.conf` 샘플 주석 해제 시 허용 |
+| `test_ports.py` | 8443 포트는 기본 거부, `squid.conf.template` 샘플 주석 해제 시 허용 |
 | `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
 | `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |

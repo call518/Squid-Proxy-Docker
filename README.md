@@ -66,7 +66,8 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 |---|---|
 | `docker-compose.yaml` | Main service definition. Uses explicit proxy mode with port `13128:13128`, and sets `SSL_BUMP_MODE`. |
 | `docker-compose.intercept.yaml` | Override that turns on transparent mode by switching the container to host networking. |
-| `squid.conf` | Common Squid configuration: ACLs, cache, logs. It includes the mode-specific file. |
+| `squid.conf.template` | Template for `squid.conf`. Copy it once; see [Quick Start](#quick-start-basic-mode). |
+| `squid.conf` | Your Squid configuration, copied from the template: ACLs, cache, logs. It includes the mode-specific file. Ignored by git, so local edits stay local. |
 | `modes/off.conf` | Ports and rules for `SSL_BUMP_MODE=off`. |
 | `modes/ssl-bump.conf` | Ports and SSL-Bump rules for `SSL_BUMP_MODE=splice` and `bump`. |
 | `entrypoint.sh` | Container start script. Validates `SSL_BUMP_MODE`, selects the mode file, prepares certificates, then starts Squid. |
@@ -88,7 +89,10 @@ Run these steps on the proxy host, from the repository directory. No CA or certi
 
 **1. Start the proxy**
 
+Create `squid.conf` from the template first (once). `docker-compose.yaml` mounts `./squid.conf`; if it does not exist, Docker creates an empty directory with that name instead and Squid does not start. After updating the repository, check for template changes with `diff squid.conf.template squid.conf` and merge the ones you want.
+
 ```bash
+cp squid.conf.template squid.conf
 docker compose up -d
 docker logs Squad-Proxy 2>&1 | grep -E "SSL_BUMP_MODE|Accepting HTTP Socket"
 ```
@@ -416,7 +420,7 @@ uv run pytest -m "not clients"   # skip the client-image checks (no extra image 
 uv run pytest tests/test_off.py  # one file
 ```
 
-**Isolation:** each run uses its own Compose project and network, temporary cache, logs, CA and domain lists, and publishes no host ports. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
+**Isolation:** each run uses its own Compose project and network, temporary cache, logs, CA and domain lists, and publishes no host ports. The tests use `squid.conf.template`, not your local `squid.conf`. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
 
 | File | What it checks |
 |---|---|
@@ -426,7 +430,7 @@ uv run pytest tests/test_off.py  # one file
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. `reconfigure` works. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
 | `test_splice.py` | Only the bump list is decrypted. |
-| `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf` sample is uncommented. |
+| `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf.template` sample is uncommented. |
 | `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, direct access to 13129/13130 is blocked, and `BYPASS_DST` destinations (127.0.0.1 by default) are not intercepted. |
 | `test_logrotate.py` | `squid-openssl -k rotate` works while Squid runs in the foreground, and the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes). |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |

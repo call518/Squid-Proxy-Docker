@@ -1,4 +1,4 @@
-"""Non-standard ports: denied by default, allowed by the commented squid.conf samples."""
+"""Non-standard ports: denied by default, allowed by the commented squid.conf.template samples."""
 
 from __future__ import annotations
 
@@ -23,9 +23,9 @@ def test_port_8443_denied_by_default(squid: Squid) -> None:
 
 
 def test_port_8443_allowed_once_sample_uncommented(squid: Squid, workspace: Path) -> None:
-    text = (REPO_DIR / "squid.conf").read_text()
+    text = (REPO_DIR / "squid.conf.template").read_text()
     conf_text, count = re.subn(r"(?m)^#(acl (SSL|Safe)_ports port 8443)$", r"\1", text)
-    assert count == 2, "expected the two 8443 sample lines in squid.conf"
+    assert count == 2, "expected the two 8443 sample lines in squid.conf.template"
     conf = workspace / "squid-8443.conf"
     conf.write_text(conf_text)
     squid.start("off", squid_conf=conf)

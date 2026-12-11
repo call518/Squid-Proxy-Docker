@@ -107,7 +107,7 @@ class Squid:
             "SQT_TMP": str(self.tmp),
             "SQT_DATA": str(data),
             "SQT_CERTS": str(certs or self.tmp / "empty-certs"),
-            "SQT_SQUID_CONF": str(squid_conf or REPO_DIR / "squid.conf"),
+            "SQT_SQUID_CONF": str(squid_conf or REPO_DIR / "squid.conf.template"),
             "SQT_BUMP_LIST": str(bump_list or self.tmp / "bump.list"),
             "SQT_SPLICE_LIST": str(splice_list or self.tmp / "splice.list"),
             "SQT_LOG_ROTATE_AT": log_rotate_at,
