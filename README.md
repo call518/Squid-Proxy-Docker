@@ -224,7 +224,7 @@ HTTPS is encrypted end to end, so a normal proxy can only pass it through. With 
 
 ```
                     ┌──────────────── Squid ────────────────┐
-Client ──HTTPS──▶   │ 1. read site name (SNI)               │
+Client ──HTTPS──▶  │ 1. read site name (SNI)               │
 (trusts local CA)   │ 2. bump?  → decrypt → cache → origin  │ ──▶ Origin server
                     │    splice? → pass through untouched   │
                     └───────────────────────────────────────┘
