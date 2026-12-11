@@ -4,6 +4,13 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.0.7](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.6...1.0.7) - 2026-12-11
+
+- Add BYPASS\_DST to intercept script and document system-wide proxy setup ([d3c5d8e](https://github.com/call518/Squid-Proxy-Docker/commit/d3c5d8e6b0230879bacfe9712f799c3ce97e58c7))
+- Update README ([ad2ef27](https://github.com/call518/Squid-Proxy-Docker/commit/ad2ef2784d6d83c5cc2e11482fdcba44164cea22))
+- Update README ([417cb95](https://github.com/call518/Squid-Proxy-Docker/commit/417cb9589c6982ede97033e4e4c4b6ffd45e4e8e))
+- Update README ([085d2d5](https://github.com/call518/Squid-Proxy-Docker/commit/085d2d5a4b14084ae0a3f488dbe9d5617e7435ef))
+
 ## [1.0.6](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.5...1.0.6) - 2026-12-11
 
 - Generate CHANGELOG.md from release tags ([add623f](https://github.com/call518/Squid-Proxy-Docker/commit/add623f3ef3ce3f23de623a8a09ab619c97e983a))
