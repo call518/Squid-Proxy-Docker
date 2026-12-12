@@ -4,6 +4,10 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.1.1](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.0...1.1.1) - 2026-12-12
+
+- Log access in Squid's standard format to access.log and custom format to access\_custom.log ([a53b437](https://github.com/call518/Squid-Proxy-Docker/commit/a53b4370cb5f28ed2b7575aa7ef2e4bf1e14777e))
+
 ## [1.1.0](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.9...1.1.0) - 2026-12-12
 
 - Allow the cache manager from localhost before the Safe\_ports check ([f798131](https://github.com/call518/Squid-Proxy-Docker/commit/f79813153f3f2c32c6e30a7cfa09928b4727b698))
