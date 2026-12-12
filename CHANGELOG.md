@@ -4,6 +4,10 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.1.4](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.3...1.1.4) - 2026-12-12
+
+- Move the main Compose settings, paths and ports into .env ([47bc859](https://github.com/call518/Squid-Proxy-Docker/commit/47bc859a3c00c91ac3aed2d97a6049b5de125e1c))
+
 ## [1.1.3](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.2...1.1.3) - 2026-12-12
 
 - Set the SquidStats release once, in .env (SQUIDSTATS\_VERSION) ([bb58f23](https://github.com/call518/Squid-Proxy-Docker/commit/bb58f23b623c9f4d3d79235165eac8e12feafbe2))
