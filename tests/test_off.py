@@ -37,3 +37,17 @@ def test_https_passes_through_with_real_certificate(off: Squid) -> None:
 def test_reconfigure(off: Squid) -> None:
     off.reconfigure()
     assert client("curl_code -x $PROXY $URL_HTTPS", network=off.network).strip() == "200 rc=0"
+
+
+def test_cache_manager_from_localhost_only(off: Squid) -> None:
+    # The proxy's own port (13128) is not in Safe_ports, so the manager rules
+    # must come first. Inside the container there is no curl or squidclient.
+    request = (
+        "exec 3<>/dev/tcp/{host}/13128; "
+        'printf "GET /squid-internal-mgr/info HTTP/1.0\\r\\nHost: {host}\\r\\n\\r\\n" >&3; cat <&3'
+    )
+    local = off.exec("bash", "-c", request.format(host="127.0.0.1")).stdout
+    assert local.startswith("HTTP/1.1 200 OK"), local[:300]
+    assert "Squid Object Cache" in local, local[:300]
+    out = client(f"curl_code http://{off.ip()}:13128/squid-internal-mgr/info", network=off.network)
+    assert out.strip() == "403 rc=0", out

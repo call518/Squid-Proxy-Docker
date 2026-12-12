@@ -492,7 +492,7 @@ uv run pytest tests/test_off.py  # one file
 | `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports) and the test override. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
 | `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, and `bump` without a CA, all exit with a clear message. |
-| `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. `reconfigure` works. |
+| `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
 | `test_splice.py` | Only the bump list is decrypted. |
 | `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf.template` sample is uncommented. |

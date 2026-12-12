@@ -494,7 +494,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), 테스트 override의 유효성 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
 | `test_errors.py` | 잘못된 `SSL_BUMP_MODE`나 `LOG_ROTATE_AT`, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
-| `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. `reconfigure` 정상 |
+| `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
 | `test_splice.py` | bump 목록만 복호화 |
 | `test_ports.py` | 8443 포트는 기본 거부, `squid.conf.template` 샘플 주석 해제 시 허용 |
