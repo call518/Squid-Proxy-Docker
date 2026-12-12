@@ -68,6 +68,7 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `docker-compose.yaml` | 기본 서비스 정의입니다. 명시적 프록시 방식이며 포트는 `13128:13128`이고, `SSL_BUMP_MODE`를 설정합니다. |
 | `docker-compose.intercept.yaml` | 투명 방식을 켜는 override 파일입니다. 컨테이너를 host 네트워크로 전환합니다. |
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | 선택 사항인 SquidStats 모니터링 패널과 그 설정 템플릿입니다. [모니터링](#모니터링-squidstats-선택) 참고 |
+| `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | 구성별 시작 스크립트입니다. [운영](#운영) 참고 |
 | `squidstats.env`, `squidstats-data/` | SquidStats: 내 설정(비밀번호, 키 포함)과 DB입니다. git에서 제외됩니다. |
 | `squid.conf.template` | `squid.conf`의 템플릿입니다. 한 번 복사해서 씁니다. [빠른 시작](#빠른-시작-기본-모드) 참고 |
 | `squid.conf` | 템플릿에서 복사한 실제 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. git에서 제외되므로 로컬 수정이 커밋되지 않습니다. |
@@ -454,6 +455,7 @@ docker compose restart
 | 작업 | 명령 |
 |---|---|
 | 시작 / compose 변경 반영 | `docker compose up -d` (투명 방식은 `-f docker-compose.intercept.yaml` 추가) |
+| SquidStats 패널과 함께 시작 | [모니터링](#모니터링-squidstats-선택) 참고 |
 | 중지 | `docker compose down` |
 | `squid.conf`, `modes/*.conf` 또는 도메인 목록 다시 읽기 | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
 | 재시작 (`entrypoint.sh`도 다시 실행) | `docker compose restart` |
@@ -461,6 +463,17 @@ docker compose restart
 | 접근 / 캐시 로그 | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
 | 이미지 빌드 | `./build-squid-docker-image.sh` (Docker Hub push 전에 확인을 묻습니다) |
 | 로그 즉시 회전 | `docker exec Squad-Proxy squid-openssl -k rotate` |
+
+**시작 스크립트:** 각 스크립트는 한 가지 구성의 파일로 `docker compose ... up -d --remove-orphans`를 실행합니다. 어느 디렉터리에서 실행해도 됩니다. `--remove-orphans`는 다른 구성에서 남은 SquidStats 컨테이너를 지웁니다.
+
+| 스크립트 | Squid 방식 | SquidStats 패널 | Compose 파일 |
+|---|---|---|---|
+| `./run-squid.sh` | 명시적 (bridge 네트워크) | 없음 | `docker-compose.yaml` |
+| `./run-squid-and-squidstats.sh` | 명시적 (bridge 네트워크) | 있음, `127.0.0.1:5000` | + `docker-compose.squidstats.yaml` |
+| `./run-squid-intercept.sh` | 투명 (host 네트워크) | 없음 | + `docker-compose.intercept.yaml` |
+| `./run-squid-intercept-and-squidstats.sh` | 투명 (host 네트워크) | 있음, 호스트의 `127.0.0.1:5000` (`SQUIDSTATS_LISTEN_HOST`로 변경 가능) | + 둘 다 |
+
+스크립트는 iptables 규칙을 적용하지 않고(투명 방식, [투명 방식](#투명-방식-intercept) 참고), `squidstats.env`도 만들지 않습니다(패널, [모니터링](#모니터링-squidstats-선택) 참고).
 
 **로그 회전:** 컨테이너가 `docker-compose.yaml`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너의 `TZ` 기준)에 하루 한 번 `access.log`, `access_custom.log`, `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
 
@@ -488,38 +501,83 @@ SSL-Bump에서 복호화된 HTTPS 연결은 `CONNECT` 줄 다음에 `GET https:/
 
 ## 모니터링 (SquidStats, 선택)
 
-[SquidStats](https://github.com/kaelthasmanu/SquidStats)는 Squid의 `access.log`와 캐시 관리자(cache manager)를 읽는 외부 웹 패널(MIT 라이선스)입니다. 사용자별 트래픽, 현재 연결, 캐시 통계를 보여 줍니다. `docker-compose.squidstats.yaml`이 Squid 옆에 이 패널을 추가합니다. 배포된 이미지가 없어서 처음 띄울 때 `2.6.1` 릴리스를 소스에서 빌드합니다(약 2분). 빌드에는 릴리스 자체의 Dockerfile에, 릴리스 이미지에 빠져 있는 PDF 보고서용 라이브러리를 더해 씁니다.
+[SquidStats](https://github.com/kaelthasmanu/SquidStats)는 Squid의 `access.log`와 캐시 관리자(cache manager)를 읽어 사용자별 트래픽, 현재 연결, 캐시 통계를 보여 주는 외부 웹 패널(MIT 라이선스)입니다. `docker-compose.squidstats.yaml`이 Squid 옆에 이 패널을 띄웁니다. Squid만 쓸 때(`docker compose up -d`)는 기존과 같습니다.
 
-**설정 (최초 1회):**
+### 패널 시작하기
+
+**1. 설정 파일 만들기 (최초 1회)**
 
 ```bash
 cp squidstats.env.example squidstats.env
-# FIRST_PASSWORD("admin" 사용자의 초기 비밀번호)와 무작위 키 두 개를 지정:
-python3 -c 'import secrets; print(secrets.token_hex(32))'   # SECRET_KEY용, JWT_SECRET_KEY용으로 한 번씩
+python3 -c 'import secrets; print(secrets.token_hex(32))'   # 두 번 실행: 아래 키마다 값 하나씩
+```
+
+`squidstats.env`를 고칩니다.
+
+| 키 | 값 |
+|---|---|
+| `FIRST_PASSWORD` | 패널 `admin` 사용자의 비밀번호 |
+| `SECRET_KEY` | 위 명령 출력 중 하나 |
+| `JWT_SECRET_KEY` | 나머지 출력 |
+
+`squidstats.env`는 git에서 제외됩니다.
+
+**2. Squid와 패널 기동**
+
+```bash
 docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 ```
 
-Docker 호스트에서 `http://127.0.0.1:5000`을 열고 `admin`으로 로그인합니다. 첫 로그인 뒤 비밀번호를 바꾸세요.
+- 첫 기동 때 `2.6.1` 릴리스로 SquidStats 이미지를 빌드합니다(약 2분). 이후에는 만들어 둔 이미지를 씁니다.
+- Squid 컨테이너도 다시 만들어지므로 몇 초 동안 프록시가 끊깁니다.
 
-**두 파일을 항상 함께 지정하세요**(`up`, `down`, `restart`). SquidStats 컨테이너는 Squid 컨테이너의 네트워크에 붙어 있어서, 두 번째 파일 없이 `docker compose up -d`를 실행하면 패널 포트가 빠진 채로 Squid가 다시 만들어집니다. 매번 입력하지 않으려면 저장소 디렉터리의 `.env` 파일(Docker Compose가 읽음)에 다음 줄을 넣습니다.
+**3. 패널 열기**
+
+- Docker 호스트에서 `http://127.0.0.1:5000`. 대시보드는 로그인 없이 보입니다.
+- **Admin** 화면: 사용자 `admin`, 비밀번호 `FIRST_PASSWORD`.
+- `FIRST_PASSWORD`는 첫 기동 때 `admin` 사용자를 만들 때 **한 번만** 쓰입니다. 나중에 바꿔도 적용되지 않으니, 비밀번호는 패널에서 바꾸세요. 지금 값으로 처음부터 다시 하려면 패널을 멈추고 `squidstats-data/`를 지운 뒤(수집한 통계도 함께 지워짐) 다시 기동합니다.
+
+### 명령
+
+패널을 쓰는 동안에는 모든 `docker compose` 명령에 **두 파일을 함께** 지정합니다. 두 번째 파일 없이 실행하면 패널 포트가 빠진 채로 Squid가 다시 만들어집니다.
+
+| 작업 | 명령 |
+|---|---|
+| 기동, 또는 변경 적용 | `./run-squid-and-squidstats.sh`, 또는 `docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d` |
+| Squid와 패널 중지 | `docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml down` |
+| 패널만 재시작 | `docker restart Squad-Proxy-Stats` |
+| 패널 출력 보기 | `docker logs Squad-Proxy-Stats` |
+| Squid만 쓰도록 되돌리기 | `./run-squid.sh` |
+
+`docker compose ...`만 입력하려면 저장소 디렉터리의 `.env` 파일(Docker Compose가 읽음)에 다음 줄을 넣습니다.
 
 ```
 COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
 ```
 
-**연결 방식:** SquidStats는 Squid 컨테이너의 네트워크를 함께 쓰므로 캐시 관리자에 `127.0.0.1:13128`로 접속합니다. 이 주소는 `squid.conf`가 이미 허용합니다(`http_access allow localhost manager`). 다른 곳에서는 여전히 캐시 관리자에 접근할 수 없습니다. `logs/access.log`(표준 형식)는 읽기 전용으로 읽고, 자체 DB는 `squidstats-data/`에 둡니다.
+### 패널에서 보이는 것
 
-**이 구성의 한계:**
-- **모니터링 전용입니다.** `squid.conf`를 읽기 전용으로 붙이므로 패널의 Squid 설정 기능(ACL, 사용량 제한, delay pool, 사용자 차단·속도 제한, reload)은 동작하지 않습니다.
-- **투명 방식:** 이때도 SquidStats는 Squid의 네트워크를 함께 쓰며, 그 네트워크가 호스트 네트워크일 뿐이라 같은 방식으로 동작합니다. host 네트워크에서는 포트 게시가 적용되지 않으므로, 패널이 대기할 주소를 `SQUIDSTATS_LISTEN_HOST`로 지정합니다(기본값 `0.0.0.0`, 호스트의 모든 인터페이스). 투명 방식 override는 마지막에 지정합니다.
+| 보이는 것 | 이유 |
+|---|---|
+| **Squid Server: N/A** | `squid.conf`가 Squid 버전을 숨기는데(`httpd_suppress_version_string on`, `reply_header_access Server deny all`), 패널은 그 헤더에서 버전을 읽습니다. 통계에는 영향이 없습니다. |
+| **Squid**, **Web** 버튼 | Squid / SquidStats 업데이트 기능입니다. 이 구성에서는 아무 일도 하지 않습니다. SquidStats 이미지에 `squid` 프로그램과 `.git` 디렉터리가 없기 때문입니다. 실행 중인 Squid에는 영향이 없습니다. |
+| Squid 설정 화면(ACL, 사용량 제한, delay pool, 사용자 차단, reload) | 동작하지 않습니다. `squid.conf`와 로그를 읽기 전용으로 붙여서 패널은 모니터링만 합니다. 설정은 `squid.conf`를 직접 고치고 `docker exec Squad-Proxy squid-openssl -k reconfigure`로 반영합니다. |
+| PDF 보고서 | 동작합니다. 릴리스 이미지에 빠진 라이브러리를 빌드할 때 추가합니다. |
 
-  ```bash
-  SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
-    -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
-  ```
+### 연결 방식
 
-  테스트는 대기 주소와 이 파일 조합을 확인하지만, 실제 host 네트워크 기동은 확인하지 않습니다(호스트 포트를 쓰게 되므로).
-- 패널 포트는 `127.0.0.1`에만 게시됩니다. 다른 장비에서 열려면(`docker-compose.squidstats.yaml`의 `5000:5000`) 먼저 강한 비밀번호를 지정하세요. 패널은 외부 애플리케이션이며, 이 저장소는 그 접근 제어를 테스트하지 않습니다.
+SquidStats는 Squid 컨테이너의 네트워크를 함께 쓰므로 캐시 관리자에 `127.0.0.1:13128`로 접속합니다. 이 주소는 `squid.conf`가 이미 허용합니다(`http_access allow localhost manager`). 다른 곳에서는 여전히 캐시 관리자에 접근할 수 없습니다. 패널은 `logs/access.log`(표준 형식)를 읽고, 자체 DB는 `squidstats-data/`에 둡니다.
+
+패널 포트는 `127.0.0.1`에만 게시됩니다. 다른 장비에서 열려면(`docker-compose.squidstats.yaml`의 `5000:5000`) 먼저 강한 비밀번호를 지정하세요. 패널은 외부 애플리케이션이며, 이 저장소는 그 접근 제어를 테스트하지 않습니다.
+
+**투명 방식:** 이때도 패널은 Squid의 네트워크를 함께 쓰며, 그 네트워크가 호스트 네트워크입니다. 여기서는 포트 게시가 적용되지 않으므로 패널이 대기할 주소를 `SQUIDSTATS_LISTEN_HOST`로 지정하고(기본값 `0.0.0.0`, 호스트의 모든 인터페이스), 투명 방식 override는 마지막에 지정합니다.
+
+```bash
+SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
+  -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
+```
+
+테스트는 대기 주소와 이 파일 조합을 확인하지만, 실제 host 네트워크 기동은 확인하지 않습니다(호스트 포트를 쓰게 되므로).
 
 ## 테스트
 

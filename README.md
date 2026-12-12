@@ -68,6 +68,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `docker-compose.yaml` | Main service definition. Uses explicit proxy mode with port `13128:13128`, and sets `SSL_BUMP_MODE`. |
 | `docker-compose.intercept.yaml` | Override that turns on transparent mode by switching the container to host networking. |
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | Optional SquidStats monitoring panel and its settings template. See [Monitoring](#monitoring-squidstats-optional). |
+| `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | Start scripts, one per setup. See [Operations](#operations). |
 | `squidstats.env`, `squidstats-data/` | SquidStats: your settings (with passwords and keys) and its database. Ignored by git. |
 | `squid.conf.template` | Template for `squid.conf`. Copy it once; see [Quick Start](#quick-start-basic-mode). |
 | `squid.conf` | Your Squid configuration, copied from the template: ACLs, cache, logs. It includes the mode-specific file. Ignored by git, so local edits stay local. |
@@ -452,6 +453,7 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | Task | Command |
 |---|---|
 | Start / update after a compose change | `docker compose up -d` (add `-f docker-compose.intercept.yaml` for transparent mode) |
+| Start with the SquidStats panel | See [Monitoring](#monitoring-squidstats-optional) |
 | Stop | `docker compose down` |
 | Reload `squid.conf`, `modes/*.conf` or the domain lists | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
 | Restart (also re-runs `entrypoint.sh`) | `docker compose restart` |
@@ -459,6 +461,17 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | Access / cache logs | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
 | Build the image | `./build-squid-docker-image.sh` (it asks before pushing to Docker Hub) |
 | Rotate the logs now | `docker exec Squad-Proxy squid-openssl -k rotate` |
+
+**Start scripts:** each runs `docker compose ... up -d --remove-orphans` with the files of one setup, from any directory. `--remove-orphans` removes a SquidStats container left from another setup.
+
+| Script | Squid mode | SquidStats panel | Compose files |
+|---|---|---|---|
+| `./run-squid.sh` | Explicit (bridge network) | No | `docker-compose.yaml` |
+| `./run-squid-and-squidstats.sh` | Explicit (bridge network) | Yes, `127.0.0.1:5000` | + `docker-compose.squidstats.yaml` |
+| `./run-squid-intercept.sh` | Transparent (host network) | No | + `docker-compose.intercept.yaml` |
+| `./run-squid-intercept-and-squidstats.sh` | Transparent (host network) | Yes, host's `127.0.0.1:5000` (`SQUIDSTATS_LISTEN_HOST` overrides) | + both |
+
+The scripts do not apply iptables rules (transparent mode, see [Transparent Mode](#transparent-mode-intercept)) or create `squidstats.env` (panel, see [Monitoring](#monitoring-squidstats-optional)).
 
 **Log rotation:** the container rotates `access.log`, `access_custom.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `docker-compose.yaml` (default `00:00`, in the container's `TZ`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
 
@@ -486,38 +499,83 @@ With SSL-Bump, a decrypted HTTPS connection shows a `CONNECT` line followed by `
 
 ## Monitoring (SquidStats, optional)
 
-[SquidStats](https://github.com/kaelthasmanu/SquidStats) is a third-party web panel (MIT license) that reads Squid's `access.log` and cache manager: per-user traffic, active connections and cache statistics. `docker-compose.squidstats.yaml` adds it next to Squid. It is built from release `2.6.1` on the first start (about 2 minutes), because no published image exists. The build uses the release's own Dockerfile plus the libraries that PDF reports need, which the release image lacks.
+[SquidStats](https://github.com/kaelthasmanu/SquidStats) is a third-party web panel (MIT license) that shows per-user traffic, active connections and cache statistics from Squid's `access.log` and cache manager. `docker-compose.squidstats.yaml` runs it next to Squid. Squid alone (`docker compose up -d`) works as before.
 
-**Setup (once):**
+### Starting the panel
+
+**1. Create the settings file (once)**
 
 ```bash
 cp squidstats.env.example squidstats.env
-# Set FIRST_PASSWORD (the "admin" user's initial password) and two random keys:
-python3 -c 'import secrets; print(secrets.token_hex(32))'   # once for SECRET_KEY, once for JWT_SECRET_KEY
+python3 -c 'import secrets; print(secrets.token_hex(32))'   # run twice: one value per key below
+```
+
+Edit `squidstats.env`:
+
+| Key | Value |
+|---|---|
+| `FIRST_PASSWORD` | Password of the panel's `admin` user |
+| `SECRET_KEY` | One output of the command above |
+| `JWT_SECRET_KEY` | The other output |
+
+`squidstats.env` is ignored by git.
+
+**2. Start Squid and the panel**
+
+```bash
 docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 ```
 
-Open `http://127.0.0.1:5000` on the Docker host and log in as `admin`. Change the password after the first login.
+- The first start builds the SquidStats image from release `2.6.1` (about 2 minutes); later starts reuse it.
+- The Squid container is recreated as well, so the proxy is down for a few seconds.
 
-**Always give both files** (`up`, `down`, `restart`). The SquidStats container joins the Squid container's network, so a `docker compose up -d` without the second file recreates Squid without the panel's port. To avoid typing them, add this line to a `.env` file in the repository directory (read by Docker Compose):
+**3. Open the panel**
+
+- On the Docker host: `http://127.0.0.1:5000`. The dashboard needs no login.
+- **Admin** pages: user `admin`, password `FIRST_PASSWORD`.
+- `FIRST_PASSWORD` is used only once, when the `admin` user is created at the first start. Changing it later has no effect; change the password in the panel instead. To start over with the current value, stop the panel, delete `squidstats-data/` (this also deletes the collected statistics) and start again.
+
+### Commands
+
+Give **both files** to every `docker compose` command while the panel runs. Without the second file, Compose recreates Squid without the panel's port.
+
+| Task | Command |
+|---|---|
+| Start, or apply a change | `./run-squid-and-squidstats.sh`, or `docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d` |
+| Stop Squid and the panel | `docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml down` |
+| Restart the panel only | `docker restart Squad-Proxy-Stats` |
+| Panel output | `docker logs Squad-Proxy-Stats` |
+| Back to Squid only | `./run-squid.sh` |
+
+To type only `docker compose ...`, put this line in a file named `.env` in the repository directory (Docker Compose reads it):
 
 ```
 COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
 ```
 
-**How it connects:** SquidStats shares the Squid container's network, so it reaches the cache manager as `127.0.0.1:13128`, which `squid.conf` already allows (`http_access allow localhost manager`). The cache manager stays closed to everyone else. It reads `logs/access.log` (standard format) read-only, and keeps its database in `squidstats-data/`.
+### What to expect in the panel
 
-**Limits of this setup:**
-- **Monitoring only.** `squid.conf` is mounted read-only, so the panel's Squid configuration pages (ACLs, quotas, delay pools, blocking or throttling users, reload) do not work.
-- **Transparent mode:** SquidStats shares Squid's network there too, which is then the host's network, so it works the same way. Port publishing does not apply on the host network, so set where the panel listens with `SQUIDSTATS_LISTEN_HOST` (default `0.0.0.0`, all of the host's interfaces), and give the intercept override last:
+| You see | Why |
+|---|---|
+| **Squid Server: N/A** | `squid.conf` hides Squid's version (`httpd_suppress_version_string on`, `reply_header_access Server deny all`), and the panel reads the version from those headers. Statistics are not affected. |
+| **Squid** and **Web** buttons | Update Squid / SquidStats. They do nothing here: the SquidStats image has no `squid` program and no `.git` directory. The running Squid is not affected. |
+| Squid configuration pages (ACLs, quotas, delay pools, blocking users, reload) | Do not work: `squid.conf` and the logs are mounted read-only, so the panel only monitors. Change `squid.conf` yourself and run `docker exec Squad-Proxy squid-openssl -k reconfigure`. |
+| PDF reports | Work: the build adds the libraries that the release image lacks. |
 
-  ```bash
-  SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
-    -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
-  ```
+### How it connects
 
-  The tests cover the listen address and this file combination, but not a real host-network start (it would use the host's ports).
-- The panel's port is published on `127.0.0.1` only. Before opening it to other machines (`5000:5000` in `docker-compose.squidstats.yaml`), set a strong password; the panel is a third-party application whose access control this repository does not test.
+SquidStats shares the Squid container's network, so it reaches the cache manager as `127.0.0.1:13128`, which `squid.conf` already allows (`http_access allow localhost manager`). The cache manager stays closed to everyone else. The panel reads `logs/access.log` (standard format) and keeps its database in `squidstats-data/`.
+
+The panel's port is published on `127.0.0.1` only. Before opening it to other machines (`5000:5000` in `docker-compose.squidstats.yaml`), set a strong password; the panel is a third-party application whose access control this repository does not test.
+
+**Transparent mode:** the panel shares Squid's network there too, which is then the host's network. Port publishing does not apply there, so set where the panel listens with `SQUIDSTATS_LISTEN_HOST` (default `0.0.0.0`, all of the host's interfaces), and give the intercept override last:
+
+```bash
+SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
+  -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
+```
+
+The tests cover the listen address and this file combination, but not a real host-network start (it would use the host's ports).
 
 ## Tests
 
