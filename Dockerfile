@@ -13,8 +13,6 @@ RUN apt-get update && \
     && echo "${TZ}" > /etc/timezone \
     && rm -rf /var/lib/apt/lists/*
 
-EXPOSE 13128/tcp
-
 STOPSIGNAL SIGTERM
 
 CMD ["/bin/sh", "-ec", "\

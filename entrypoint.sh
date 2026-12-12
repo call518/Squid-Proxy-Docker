@@ -13,10 +13,18 @@
 #                  rotated daily with "squid -k rotate"; squid.conf
 #                  logfile_rotate sets how many old files are kept.
 #                  off = no rotation. Default: 00:00
+#   SQUID_PORT                  explicit proxy port. Default: 13128
+#   SQUID_INTERCEPT_HTTP_PORT   transparent HTTP port. Default: 13129
+#   SQUID_INTERCEPT_HTTPS_PORT  transparent HTTPS port. Default: 13130
+#                  Ports: 1-65535, all three different. They replace the
+#                  @...@ placeholders in modes/*.conf (written to mode.conf).
 set -eu
 
 SSL_BUMP_MODE="${SSL_BUMP_MODE:-off}"
 LOG_ROTATE_AT="${LOG_ROTATE_AT:-00:00}"
+SQUID_PORT="${SQUID_PORT:-13128}"
+SQUID_INTERCEPT_HTTP_PORT="${SQUID_INTERCEPT_HTTP_PORT:-13129}"
+SQUID_INTERCEPT_HTTPS_PORT="${SQUID_INTERCEPT_HTTPS_PORT:-13130}"
 CA_CERT=/etc/squid/certs/squid-ca.crt
 CA_KEY=/etc/squid/certs/squid-ca.key
 STATE_DIR=/var/lib/squid
@@ -24,6 +32,32 @@ SSL_DB="${STATE_DIR}/ssl_db"
 MODE_CONF=/etc/squid/mode.conf
 
 mkdir -p "${STATE_DIR}"
+
+# check_port NAME VALUE: exit unless VALUE is a port number 1-65535.
+check_port() {
+    case "$2" in
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9])
+            [ "$2" -le 65535 ] && return 0 ;;
+    esac
+    echo "ERROR: $1 must be a port number 1-65535 (got '$2')." >&2
+    exit 1
+}
+check_port SQUID_PORT "${SQUID_PORT}"
+check_port SQUID_INTERCEPT_HTTP_PORT "${SQUID_INTERCEPT_HTTP_PORT}"
+check_port SQUID_INTERCEPT_HTTPS_PORT "${SQUID_INTERCEPT_HTTPS_PORT}"
+if [ "${SQUID_PORT}" = "${SQUID_INTERCEPT_HTTP_PORT}" ] \
+        || [ "${SQUID_PORT}" = "${SQUID_INTERCEPT_HTTPS_PORT}" ] \
+        || [ "${SQUID_INTERCEPT_HTTP_PORT}" = "${SQUID_INTERCEPT_HTTPS_PORT}" ]; then
+    echo "ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different (got ${SQUID_PORT}, ${SQUID_INTERCEPT_HTTP_PORT}, ${SQUID_INTERCEPT_HTTPS_PORT})." >&2
+    exit 1
+fi
+
+# render_mode FILE: the mode file with the port placeholders replaced.
+render_mode() {
+    sed -e "s/@SQUID_PORT@/${SQUID_PORT}/g" \
+        -e "s/@SQUID_INTERCEPT_HTTP_PORT@/${SQUID_INTERCEPT_HTTP_PORT}/g" \
+        -e "s/@SQUID_INTERCEPT_HTTPS_PORT@/${SQUID_INTERCEPT_HTTPS_PORT}/g" "$1"
+}
 
 case "${SSL_BUMP_MODE}" in
     off)
@@ -33,7 +67,7 @@ case "${SSL_BUMP_MODE}" in
             -subj "/CN=Squid splice-only placeholder" \
             -keyout "${STATE_DIR}/placeholder.key" \
             -out "${STATE_DIR}/placeholder.crt" 2>/dev/null
-        echo "include /etc/squid/modes/off.conf" > "${MODE_CONF}"
+        render_mode /etc/squid/modes/off.conf > "${MODE_CONF}"
         ;;
     splice|bump)
         for f in "${CA_CERT}" "${CA_KEY}"; do
@@ -46,8 +80,10 @@ case "${SSL_BUMP_MODE}" in
         # certificate DB on every start (cheap) instead of keeping stale entries.
         rm -rf "${SSL_DB}"
         /usr/lib/squid/security_file_certgen -c -s "${SSL_DB}" -M 16MB
-        printf '%s\n' "include /etc/squid/modes/ssl-bump.conf" \
-            "ssl_bump ${SSL_BUMP_MODE} all" > "${MODE_CONF}"
+        {
+            render_mode /etc/squid/modes/ssl-bump.conf
+            echo "ssl_bump ${SSL_BUMP_MODE} all"
+        } > "${MODE_CONF}"
         ;;
     *)
         echo "ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump' (got '${SSL_BUMP_MODE}')." >&2
@@ -55,6 +91,12 @@ case "${SSL_BUMP_MODE}" in
         ;;
 esac
 echo "SSL_BUMP_MODE: ${SSL_BUMP_MODE}"
+# A placeholder this script does not know would reach Squid unreplaced.
+if grep -n '@[A-Z_]*@' "${MODE_CONF}" >&2; then
+    echo "ERROR: unknown @...@ placeholder left in ${MODE_CONF} (lines above)." >&2
+    exit 1
+fi
+echo "Ports: explicit ${SQUID_PORT}, intercept HTTP ${SQUID_INTERCEPT_HTTP_PORT}, intercept HTTPS ${SQUID_INTERCEPT_HTTPS_PORT}"
 
 case "${LOG_ROTATE_AT}" in
     off) ;;

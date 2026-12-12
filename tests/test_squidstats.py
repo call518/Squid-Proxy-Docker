@@ -3,6 +3,7 @@
 Marked "squidstats": the first run builds the image from GitHub (about
 2 minutes). SquidStats shares the Squid container's network, so it reaches
 the cache manager as 127.0.0.1:13128, while other clients are still denied.
+The panel listens on SQUIDSTATS_PORT (default 5000).
 """
 
 from __future__ import annotations
@@ -55,9 +56,13 @@ def panel_logs(squid: Squid) -> str:
     return result.stdout + result.stderr
 
 
+def panel_port(squid: Squid) -> str:
+    return squid.env.get("SQUIDSTATS_PORT", "5000")
+
+
 def panel_code(squid: Squid) -> str:
     # From inside the shared network namespace, as the published port does.
-    script = "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/"
+    script = f"curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{panel_port(squid)}/"
     return client(script, network=f"container:{squid.cid}").strip()
 
 
@@ -118,3 +123,17 @@ def test_listen_host_limits_who_reaches_the_panel(stats: Squid) -> None:
         assert client(other, network=stats.network).strip() == "000 rc=7"
     finally:
         del stats.env["SQUIDSTATS_LISTEN_HOST"]
+
+
+def test_panel_port_from_env(stats: Squid) -> None:
+    # SQUIDSTATS_PORT moves the panel; the default port is then closed.
+    stats.env["SQUIDSTATS_PORT"] = "25000"
+    try:
+        result = compose(stats, "up", "-d", "--force-recreate", "--no-deps", "squidstats")
+        assert result.returncode == 0, result.stderr
+        wait_until_ready(stats)  # on 25000
+        default = "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/; echo \" rc=$?\""
+        assert client(default, network=f"container:{stats.cid}").strip() == "000 rc=7"
+    finally:
+        del stats.env["SQUIDSTATS_PORT"]
+        compose(stats, "up", "-d", "--force-recreate", "--no-deps", "squidstats")

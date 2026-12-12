@@ -13,6 +13,7 @@ Squid 7(`squid-openssl`) 기반의 자체 호스팅 캐시 프록시이며, Dock
 - [모드 한눈에 보기](#모드-한눈에-보기)
 - [요구 사항](#요구-사항)
 - [저장소 파일](#저장소-파일)
+- [설정 (`.env`)](#설정-env)
 - [빠른 시작 (기본 모드)](#빠른-시작-기본-모드)
 - [클라이언트 프록시 설정](#클라이언트-프록시-설정)
 - [투명 방식 (Intercept)](#투명-방식-intercept)
@@ -42,7 +43,7 @@ Squid 7(`squid-openssl`) 기반의 자체 호스팅 캐시 프록시이며, Dock
 
 ## 모드 한눈에 보기
 
-HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
+HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설정-env) 참고).
 
 | `SSL_BUMP_MODE` | HTTP | HTTPS | CA 필요 | 대상 |
 |---|---|---|---|---|
@@ -65,13 +66,13 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 
 | 파일 | 용도 |
 |---|---|
-| `docker-compose.yaml` | 기본 서비스 정의입니다. 명시적 프록시 방식이며 포트는 `13128:13128`이고, `SSL_BUMP_MODE`를 설정합니다. |
+| `docker-compose.yaml` | 기본 서비스 정의입니다. 명시적 프록시 방식이며 포트는 `SQUID_PORT:SQUID_PORT`(기본 `13128:13128`)입니다. 주요 값(`SSL_BUMP_MODE` 등)은 기본값을 두고 `.env`에서 읽습니다. [설정](#설정-env) 참고 |
 | `docker-compose.intercept.yaml` | 투명 방식을 켜는 override 파일입니다. 컨테이너를 host 네트워크로 전환합니다. |
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | 선택 사항인 SquidStats 모니터링 패널과 그 설정 템플릿입니다. [모니터링](#모니터링-squidstats-선택) 참고 |
 | `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | 구성별 시작 스크립트입니다. [운영](#운영) 참고 |
-| `squidstats.env`, `squidstats-data/` | SquidStats: 내 설정(비밀번호, 키 포함)과 DB입니다. git에서 제외됩니다. |
-| `.env.template` | `.env`의 템플릿입니다. Docker Compose가 읽는 설정(`SQUIDSTATS_VERSION` 등)이 들어 있습니다. |
-| `.env` | 템플릿에서 복사한 내 Compose 설정입니다. git에서 제외됩니다. SquidStats 패널에 필요하며, Squid만 쓸 때는 없어도 됩니다. |
+| `squidstats.env`, `squidstats-data/` | SquidStats: 내 설정(비밀번호, 키 포함)과 DB(`SQUIDSTATS_DATA_DIR` 기본값)입니다. git에서 제외됩니다. |
+| `.env.template` | `.env`의 템플릿입니다. Docker Compose가 읽는 설정(`SSL_BUMP_MODE`, `SQUIDSTATS_VERSION` 등)이 들어 있습니다. |
+| `.env` | 템플릿에서 복사한 내 Compose 설정입니다. git에서 제외됩니다. SquidStats 패널에 필요하며, Squid만 쓸 때는 없어도 기본값으로 동작합니다. |
 | `squid.conf.template` | `squid.conf`의 템플릿입니다. 한 번 복사해서 씁니다. [빠른 시작](#빠른-시작-기본-모드) 참고 |
 | `squid.conf` | 템플릿에서 복사한 실제 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. git에서 제외되므로 로컬 수정이 커밋되지 않습니다. |
 | `modes/off.conf` | `SSL_BUMP_MODE=off`용 포트와 규칙 |
@@ -83,12 +84,40 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `ssl-bump-domains.list` | SSL-Bump: **항상 복호화**할 사이트 |
 | `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
 | `certs/` | SSL-Bump: CA 인증서와 키 (git 제외) |
-| `data/` | 디스크 캐시 (git 제외) |
-| `logs/` | `access.log`(표준 형식), `access_custom.log`(사용자 정의 형식), `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
+| `data/` | 디스크 캐시(`SQUID_DATA_DIR` 기본값) (git 제외) |
+| `logs/` | 로그(`SQUID_LOGS_DIR` 기본값): `access.log`(표준 형식), `access_custom.log`(사용자 정의 형식), `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
 | `domains.list`, `ips.list`, `domains.txt` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
+
+## 설정 (`.env`)
+
+`docker-compose.yaml`의 주요 값은 저장소 디렉터리의 `.env`에서 읽습니다. 값마다 `docker-compose.yaml`에 기본값이 있고 `.env.template`의 값과 같으므로, Squid만 쓸 때는 `.env`가 없어도 됩니다. 값을 바꾸려면:
+
+```bash
+cp .env.template .env      # 최초 1회. 이후 .env를 고칩니다
+docker compose up -d       # 또는 run-*.sh 스크립트. 컨테이너를 재생성합니다
+```
+
+| 설정 | 기본값 | 효과 |
+|---|---|---|
+| `SQUID_IMAGE` | `call518/squid-openssl:7.7` | Squid 이미지 |
+| `TIMEZONE` | `Asia/Seoul` | Squid와 SquidStats 컨테이너의 시간대(`TZ`). `LOG_ROTATE_AT`이 이 시간대를 따릅니다. |
+| `SSL_BUMP_MODE` | `off` | HTTPS 처리 방식: `off`, `splice`, `bump`. [고급: HTTPS 캐시 (SSL-Bump)](#고급-https-캐시-ssl-bump) 참고 |
+| `LOG_ROTATE_AT` | `00:00` | 하루 한 번 로그를 회전하는 시각(`HH:MM`) 또는 `off`. [운영](#운영) 참고 |
+| `SQUID_PORT` | `13128` | 클라이언트가 지정하는 명시적 프록시 포트. 호스트에도 같은 번호로 공개되며, SquidStats 패널도 이 포트를 씁니다. [포트](#포트) 참고 |
+| `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT` | `13129`, `13130` | 투명 방식: TCP 80 / 443을 리디렉트하는 포트. `iptables-intercept.example.sh`도 `.env`에서 읽습니다. [포트](#포트) 참고 |
+| `SQUID_DATA_DIR` | `./data` | 디스크 캐시를 둘 호스트 디렉터리. 예: 다른 디스크 |
+| `SQUID_LOGS_DIR` | `./logs` | 로그를 둘 호스트 디렉터리. SquidStats 패널도 이 위치에서 로그를 읽습니다. |
+| `SQUIDSTATS_PORT` | `5000` | SquidStats 패널 포트. 호스트와 컨테이너 안이 같은 번호입니다. Squid의 네트워크를 함께 쓰므로 Squid의 세 포트와 달라야 합니다. |
+| `SQUIDSTATS_PUBLISH_HOST` | `127.0.0.1` | 브리지 모드: 패널을 게시할 호스트 주소. `127.0.0.1`이면 이 호스트에서만, `0.0.0.0`이나 특정 호스트 주소면 다른 장비에서도 열립니다. |
+| `SQUIDSTATS_DATA_DIR` | `./squidstats-data` | 패널 DB를 둘 호스트 디렉터리. `SQUID_DATA_DIR`처럼 호스트 경로만 쓸 수 있습니다. |
+| `SQUIDSTATS_VERSION`, `SQUIDSTATS_LISTEN_HOST` | | SquidStats 패널. [모니터링](#모니터링-squidstats-선택) 참고 |
+
+`SQUID_DATA_DIR`, `SQUID_LOGS_DIR`에는 호스트 경로만 쓸 수 있습니다. 다른 디스크는 그 디스크를 마운트한 경로를 지정하세요. `squid-data`처럼 경로가 아닌 값은 Compose가 named volume(이름 있는 볼륨)으로 해석하는데, `docker-compose.yaml`에 선언된 볼륨이 없으므로 `refers to undefined volume` 오류로 기동이 멈춥니다. 상대 경로는 저장소 디렉터리 기준입니다. 디렉터리가 없으면 Docker가 만들고, Squid(uid 13, `proxy`)가 기동할 때마다 두 디렉터리의 소유권을 가져갑니다. 기존 캐시나 로그를 옮기려면 컨테이너를 멈추고 소유권을 유지한 채 복사한 뒤(`cp -a data/. /mnt/cache/squid/`), 경로를 지정하고 다시 기동하세요. 이 README의 예시는 `logs/`를 쓰므로, 다른 `SQUID_LOGS_DIR`을 쓰면 그 위치에서 로그를 보세요.
+
+셸 환경 변수로 준 값이 `.env`보다 우선합니다. 저장소를 업데이트해서 `.env.template`이 바뀌어도 내 `.env`는 그대로이니 두 파일을 비교해 보세요.
 
 ## 빠른 시작 (기본 모드)
 
@@ -211,10 +240,10 @@ sudo LAN_IF=eth1 ./iptables-intercept.example.sh
 ```
 
 스크립트는 네 가지를 합니다.
-- TCP 80 → 13129, TCP 443 → 13130으로 리디렉트합니다.
+- TCP 80 → `SQUID_INTERCEPT_HTTP_PORT`(기본 13129), TCP 443 → `SQUID_INTERCEPT_HTTPS_PORT`(기본 13130)로 리디렉트합니다. 두 값은 스크립트 옆의 `.env`(Docker Compose가 쓰는 파일)에서 읽으므로 Squid의 포트와 같고, 규칙을 추가하기 전에 출력합니다. 환경 변수로 준 값이 우선하며, `ENV_FILE`로 다른 파일을 지정할 수 있습니다.
 - `BYPASS_DST`에 있는 목적지는 건드리지 않습니다(기본값 `127.0.0.0/8`). 이 예외가 없으면 프록시 호스트의 80/443 포트에서 돌고 있는 로컬 서비스로 가는 요청까지 Squid로 넘어가서 403으로 거부됩니다.
 - Squid 자신이 내보내는 트래픽은 `proxy` 사용자의 uid(13)로 구분해 리디렉트에서 제외합니다. 그래야 Squid로 되돌아오지 않습니다.
-- 다른 장비에서 13129/13130으로 직접 접속하는 것을 차단합니다.
+- 다른 장비에서 두 투명 방식 포트로 직접 접속하는 것을 차단합니다.
 
 **예외 (`BYPASS_DST`):** 투명 방식에서는 `no_proxy` 같은 클라이언트 설정이 아무 효과가 없습니다. 규칙에 걸리는 트래픽은 모두 리디렉트되기 때문입니다. `BYPASS_DST`가 그 역할을 대신합니다. 가로채지 않을 목적지를 CIDR로, 공백으로 구분해 적습니다. 예를 들어 내부 서버에는 직접 접속하게 하려면:
 
@@ -307,9 +336,16 @@ sudo ./iptables-policy-route.example.sh remove
 
 | 포트 | 방식 | 용도 | 접근 경로 |
 |---|---|---|---|
-| 13128 | 명시적 | 클라이언트가 지정하는 프록시 포트 | 브리지 모드: `13128:13128`로 공개. host 모드: 호스트 포트 13128 |
-| 13129 | 투명 | 리디렉트된 HTTP (TCP 80) | iptables 리디렉트로만 |
-| 13130 | 투명 | 리디렉트된 HTTPS (TCP 443) | iptables 리디렉트로만 |
+| `SQUID_PORT` (기본 13128) | 명시적 | 클라이언트가 지정하는 프록시 포트 | 브리지 모드: `SQUID_PORT:SQUID_PORT`로 공개. host 모드: 호스트 포트 `SQUID_PORT` |
+| `SQUID_INTERCEPT_HTTP_PORT` (기본 13129) | 투명 | 리디렉트된 HTTP (TCP 80) | iptables 리디렉트로만 |
+| `SQUID_INTERCEPT_HTTPS_PORT` (기본 13130) | 투명 | 리디렉트된 HTTPS (TCP 443) | iptables 리디렉트로만 |
+
+세 포트 모두 `.env`에서 정하며, 서로 다른 포트 번호(1–65535)여야 합니다. `entrypoint.sh`가 기동할 때마다 `modes/*.conf`의 `@SQUID_PORT@`, `@SQUID_INTERCEPT_HTTP_PORT@`, `@SQUID_INTERCEPT_HTTPS_PORT@` 자리표시자를 이 값으로 치환하고, `Ports: explicit ..., intercept HTTP ..., intercept HTTPS ...`를 출력합니다. 값이 잘못되면 그 설정 이름을 담은 `ERROR:` 줄을 출력하고 종료합니다. Compose는 `SQUID_PORT`를 공개하고(브리지 모드), SquidStats 패널도 이 값을 쓰며, `iptables-intercept.example.sh`는 같은 `.env`에서 두 투명 방식 포트를 읽습니다. 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 이 README의 예시는 기본값을 씁니다.
+
+> [!IMPORTANT]
+> **`.env`로 정해지지 않음 — 포트를 바꾼 뒤 직접 고쳐야 합니다:**
+> - **이미 적용한 iptables 규칙**은 이전 투명 방식 포트로 그대로 남습니다. 먼저 같은 `iptables` 명령을 `-A` 대신 `-D`와 **이전** 포트 번호로 실행해 지운 뒤, `iptables-intercept.example.sh`를 다시 실행하세요.
+> - **클라이언트와 방화벽:** 클라이언트의 프록시 설정(`SQUID_PORT`)과, 이전 포트에 대한 호스트 방화벽 규칙을 고치세요.
 
 ## 비표준 포트를 쓰는 사이트
 
@@ -326,7 +362,7 @@ sudo ./iptables-policy-route.example.sh remove
 
 `docker exec Squad-Proxy squid-openssl -k reconfigure`로 반영합니다. 넓은 범위보다 필요한 포트만 지정하세요. 범위를 열면 클라이언트가 그 범위의 어떤 포트로든 터널을 열 수 있습니다. SSL-Bump를 켠 경우 이런 사이트도 다른 사이트와 똑같이 복호화·캐시됩니다.
 
-**투명 방식** – 규칙이 없는 다른 포트의 트래픽은 원 서버로 **직접** 연결됩니다. 방화벽이 막지 않으면 접속은 되지만 캐시되지 않습니다. `iptables-intercept.example.sh` 끝부분에 8443 → 13130, 8080 → 13129 샘플이 있습니다. 해당 포트의 트래픽이 **모두** HTTPS일 때만 13130으로, 모두 일반 HTTP일 때만 13129로 리디렉트하세요.
+**투명 방식** – 규칙이 없는 다른 포트의 트래픽은 원 서버로 **직접** 연결됩니다. 방화벽이 막지 않으면 접속은 되지만 캐시되지 않습니다. `iptables-intercept.example.sh` 끝부분에 8443을 HTTPS 투명 방식 포트로, 8080을 HTTP 투명 방식 포트로 보내는 샘플이 있습니다. 해당 포트의 트래픽이 **모두** HTTPS일 때만 HTTPS 포트로, 모두 평문 HTTP일 때만 HTTP 포트로 보내세요.
 
 ## 고급: HTTPS 캐시 (SSL-Bump)
 
@@ -358,10 +394,10 @@ HTTPS는 처음부터 끝까지 암호화되어 있어서, 일반 프록시는 �
 # ./generate-ca.sh 7305     # 또는 일수를 직접 지정
 ```
 
-**2. `docker-compose.yaml`에서 모드 선택** ([복호화 대상 정하기](#복호화-대상-정하기) 참고):
+**2. `.env`에서 모드 선택** ([복호화 대상 정하기](#복호화-대상-정하기) 참고):
 
-```yaml
-      - SSL_BUMP_MODE=bump      # 또는 splice
+```
+SSL_BUMP_MODE=bump      # 또는 splice
 ```
 
 **3. 반영 및 확인**
@@ -379,7 +415,7 @@ tail -n 4 logs/access_custom.log
 
 **4. 모든 클라이언트에 CA 신뢰 등록** (다음 절)
 
-다시 끄려면 `SSL_BUMP_MODE=off`로 바꾸고 `docker compose up -d`를 실행합니다. `data/`의 캐시는 유지됩니다.
+다시 끄려면 `.env`에서 `SSL_BUMP_MODE=off`로 바꾸고 `docker compose up -d`를 실행합니다. `data/`의 캐시는 유지됩니다.
 
 ### 클라이언트에 CA 신뢰 등록
 
@@ -415,7 +451,7 @@ Squid는 HTTPS 연결마다 사이트 이름(SNI)을 보고 처리 방식을 정
 |---|---|---|
 | 1 | `ssl-splice-domains.list`에 있음 → **splice** (복호화 안 함) | 파일 |
 | 2 | `ssl-bump-domains.list`에 있음 → **bump** (복호화, 캐시 가능) | 파일 |
-| 3 | 그 밖의 모든 사이트 → `SSL_BUMP_MODE=splice`면 `splice`, `SSL_BUMP_MODE=bump`면 `bump` | `docker-compose.yaml` |
+| 3 | 그 밖의 모든 사이트 → `SSL_BUMP_MODE=splice`면 `splice`, `SSL_BUMP_MODE=bump`면 `bump` | `.env` |
 
 | `SSL_BUMP_MODE` | 효과 | 적합한 경우 |
 |---|---|---|
@@ -436,7 +472,7 @@ pypi.org                 # 정확히 pypi.org만
 | 변경한 것 | 반영 방법 |
 |---|---|
 | `ssl-bump-domains.list` / `ssl-splice-domains.list` | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
-| `docker-compose.yaml`의 `SSL_BUMP_MODE` | `docker compose up -d` (컨테이너 재생성) |
+| `.env`의 `SSL_BUMP_MODE` | `docker compose up -d` (컨테이너 재생성) |
 
 > 목록이 비어 있어도 괜찮습니다. 이 경우 시작할 때 `WARNING: empty ACL ...` 경고가 나오지만 문제없습니다.
 
@@ -477,7 +513,7 @@ docker compose restart
 
 스크립트는 iptables 규칙을 적용하지 않고(투명 방식, [투명 방식](#투명-방식-intercept) 참고), `.env`와 `squidstats.env`도 만들지 않습니다(패널, [모니터링](#모니터링-squidstats-선택) 참고).
 
-**로그 회전:** 컨테이너가 `docker-compose.yaml`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너의 `TZ` 기준)에 하루 한 번 `access.log`, `access_custom.log`, `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
+**로그 회전:** 컨테이너가 `.env`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너 시간대 `TIMEZONE` 기준)에 하루 한 번 `access.log`, `access_custom.log`, `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
 
 **접근 로그:** `squid.conf`에 `access_log` 줄이 두 개 있어 모든 요청이 두 파일에 함께 기록됩니다.
 
@@ -532,12 +568,12 @@ docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 ```
 
 - 첫 기동 때 `SQUIDSTATS_VERSION`의 릴리스로 SquidStats 이미지를 빌드합니다(약 2분). 이후에는 만들어 둔 이미지를 씁니다.
-- **다른 릴리스로 바꾸기:** `.env`의 `SQUIDSTATS_VERSION`을 바꾸고 다시 기동합니다. 이 값 하나가 빌드할 릴리스와 이미지 태그(`squidstats:<버전>`)를 함께 정하므로, 새 릴리스가 자동으로 빌드됩니다. 저장소를 업데이트해서 `.env.template`이 바뀌어도 내 `.env`는 그대로이니 두 파일을 비교해 보세요.
+- **다른 릴리스로 바꾸기:** `.env`의 `SQUIDSTATS_VERSION`을 바꾸고 다시 기동합니다. 이 값 하나가 빌드할 릴리스와 이미지 태그(`squidstats:<버전>`)를 함께 정하므로, 새 릴리스가 자동으로 빌드됩니다.
 - Squid 컨테이너도 다시 만들어지므로 몇 초 동안 프록시가 끊깁니다.
 
 **3. 패널 열기**
 
-- Docker 호스트에서 `http://127.0.0.1:5000`. 대시보드는 로그인 없이 보입니다.
+- Docker 호스트에서 `http://127.0.0.1:5000`(`.env`의 `SQUIDSTATS_PUBLISH_HOST`, `SQUIDSTATS_PORT`). 대시보드는 로그인 없이 보입니다.
 - **Admin** 화면: 사용자 `admin`, 비밀번호 `FIRST_PASSWORD`.
 - `FIRST_PASSWORD`는 첫 기동 때 `admin` 사용자를 만들 때 **한 번만** 쓰입니다. 나중에 바꿔도 적용되지 않으니, 비밀번호는 패널에서 바꾸세요. 지금 값으로 처음부터 다시 하려면 패널을 멈추고 `squidstats-data/`를 지운 뒤(수집한 통계도 함께 지워짐) 다시 기동합니다.
 
@@ -570,9 +606,9 @@ COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
 
 ### 연결 방식
 
-SquidStats는 Squid 컨테이너의 네트워크를 함께 쓰므로 캐시 관리자에 `127.0.0.1:13128`로 접속합니다. 이 주소는 `squid.conf`가 이미 허용합니다(`http_access allow localhost manager`). 다른 곳에서는 여전히 캐시 관리자에 접근할 수 없습니다. 패널은 `logs/access.log`(표준 형식)를 읽고, 자체 DB는 `squidstats-data/`에 둡니다.
+SquidStats는 Squid 컨테이너의 네트워크를 함께 쓰므로 캐시 관리자에 `127.0.0.1:<SQUID_PORT>`(기본 13128)로 접속합니다. 이 주소는 `squid.conf`가 이미 허용합니다(`http_access allow localhost manager`). 다른 곳에서는 여전히 캐시 관리자에 접근할 수 없습니다. 패널은 `logs/access.log`(표준 형식)를 읽고, 자체 DB는 `squidstats-data/`에 둡니다.
 
-패널 포트는 `127.0.0.1`에만 게시됩니다. 다른 장비에서 열려면(`docker-compose.squidstats.yaml`의 `5000:5000`) 먼저 강한 비밀번호를 지정하세요. 패널은 외부 애플리케이션이며, 이 저장소는 그 접근 제어를 테스트하지 않습니다.
+패널 포트는 기본적으로 `127.0.0.1`에만 게시됩니다. 다른 장비에서 열려면(`.env`의 `SQUIDSTATS_PUBLISH_HOST=0.0.0.0` 또는 특정 호스트 주소) 먼저 강한 비밀번호를 지정하세요. 패널은 외부 애플리케이션이며, 이 저장소는 그 접근 제어를 테스트하지 않습니다.
 
 **투명 방식:** 이때도 패널은 Squid의 네트워크를 함께 쓰며, 그 네트워크가 호스트 네트워크입니다. 여기서는 포트 게시가 적용되지 않으므로 패널이 대기할 주소를 `SQUIDSTATS_LISTEN_HOST`로 지정하고(기본값 `0.0.0.0`, 호스트의 모든 인터페이스), 투명 방식 override는 마지막에 지정합니다.
 
@@ -600,19 +636,20 @@ uv run pytest tests/test_off.py  # 파일 하나만
 
 | 파일 | 확인하는 내용 |
 |---|---|
-| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 127.0.0.1에만. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. `SQUIDSTATS_VERSION` 하나가 빌드할 릴리스와 이미지 태그를 함께 정하고, 값이 없으면 overlay가 멈추는지. 로컬 파일(`.env`, `squidstats.env`, `squidstats-data/`)이 git에서 제외되는지 |
+| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 기본적으로 127.0.0.1에만, `EXPOSE` 없음, `SQUIDSTATS_PORT`·`SQUIDSTATS_PUBLISH_HOST`·`SQUIDSTATS_DATA_DIR` 반영. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. `.env`가 없으면 설정이 `.env.template`과 같은 기본값을 갖는지, env 파일의 값이 `SQUID_PORT`(같은 번호로 공개, 패널 포트 포함)와 캐시·로그 디렉터리(패널의 로그 마운트 포함)까지 Squid 서비스에 반영되는지, 경로 대신 이름을 넣으면 `refers to undefined volume`으로 멈추는지. `SQUIDSTATS_VERSION` 하나가 빌드할 릴리스와 이미지 태그를 함께 정하고, 값이 없으면 overlay가 멈추는지. 로컬 파일(`.env`, `squidstats.env`, `squidstats-data/`)이 git에서 제외되는지 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
-| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`나 `LOG_ROTATE_AT`, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
+| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`, `LOG_ROTATE_AT`, 세 포트 설정 중 어느 하나의 잘못된 값(범위 밖, 숫자 아님), 같은 포트 두 개, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. 요청이 `access.log`(표준 형식)와 `access_custom.log`(사용자 정의 형식)에 함께 기록됨. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
 | `test_splice.py` | bump 목록만 복호화 |
-| `test_ports.py` | 8443 포트는 기본 거부, `squid.conf.template` 샘플 주석 해제 시 허용 |
-| `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
+| `test_ports.py` | 8443 포트는 기본 거부, `squid.conf.template` 샘플 주석 해제 시 허용. 다른 `SQUID_PORT`를 주면 `off`, `bump` 모드에서 명시적 프록시 포트가 옮겨지고 13128은 닫힘 |
+| `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 투명 방식 포트 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
+| `test_intercept_ports.py` | `.env`의 기본값이 아닌 포트: Squid가 그 포트에서 대기하고, `iptables-intercept.example.sh`가 `.env`에서 읽어(파일이 없으면 기본값, 환경 변수가 우선) 그 포트로 리디렉트하며, 게이트웨이 클라이언트가 가로채지는지. 잘못되거나 같은 포트면 규칙을 추가하기 전에 스크립트가 멈추는지 |
 | `test_policy_route.py` | `iptables-policy-route.example.sh`: 게이트웨이 컨테이너 뒤의 프록시 설정 없는 클라이언트가 별도 Squid 컨테이너를 거침. Squid가 클라이언트 LAN에 있는 경우(`off`, `bump`)와 별도 네트워크에 있는 경우(`off`). Squid가 클라이언트 자신의 주소를 보고 `ORIGINAL_DST`를 기록하며 캐시함. 규칙 순서, `BYPASS_DST` 기본값과 `none`, 다시 실행하면 규칙을 바꾸는지, `status`(`ip_forward`가 꺼진 경우 포함)와 `remove`, 잘못된 값이면 규칙을 추가하기 전에 멈추는지도 확인 |
 | `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
 | `test_restart.py` | Squid가 정상 종료 없이 강제 종료된 뒤(Windows 재부팅, Docker Desktop 재시작과 같은 상황) 같은 컨테이너가 다시 기동해 요청을 처리함. 남아 있는 PID 파일 때문에 멈추지 않음 |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
-| `test_squidstats.py` (마커 `squidstats`) | 실제 Squid 서비스와 SquidStats overlay: 패널이 응답함, 캐시 관리자를 거부당하지 않고 읽음, 오류 로그가 없음, PDF 보고서를 만들 수 있음, `SQUIDSTATS_LISTEN_HOST=127.0.0.1`이면 공유 네트워크 안에서만 패널에 접속됨, 다른 클라이언트에게는 캐시 관리자가 여전히 닫혀 있음. 첫 실행은 GitHub에서 이미지를 빌드합니다(약 2분). |
+| `test_squidstats.py` (마커 `squidstats`) | 실제 Squid 서비스와 SquidStats overlay: 패널이 응답함, 캐시 관리자를 거부당하지 않고 읽음, 오류 로그가 없음, PDF 보고서를 만들 수 있음, `SQUIDSTATS_LISTEN_HOST=127.0.0.1`이면 공유 네트워크 안에서만 패널에 접속됨, 다른 `SQUIDSTATS_PORT`를 주면 패널 포트가 옮겨짐, 다른 클라이언트에게는 캐시 관리자가 여전히 닫혀 있음. 첫 실행은 GitHub에서 이미지를 빌드합니다(약 2분). |
 | `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
 
 다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우. 정책 라우팅 테스트는 별도 장비나 VM이 아니라 Docker 네트워크 위의 컨테이너로 합니다.
@@ -643,8 +680,10 @@ git push origin main 1.1.0
 
 | 증상 | 원인 / 해결 |
 |---|---|
-| 컨테이너 종료: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | `docker-compose.yaml`의 값을 고치세요. |
+| 컨테이너 종료: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | `.env`의 값을 고치세요. |
 | 컨테이너 종료: `ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off'` | 시는 두 자리로 쓰세요. 예: `3:00`이 아니라 `03:00` |
+| 컨테이너 종료: `ERROR: SQUID_PORT must be a port number 1-65535` (또는 `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT`) | `.env`의 그 값을 고치세요. 앞에 0이 없는 숫자여야 합니다. |
+| 컨테이너 종료: `ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different` | `.env`에서 세 포트를 서로 다른 번호로 지정하세요. |
 | 컨테이너 종료: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump`에는 CA가 필요합니다. `./generate-ca.sh`를 실행하거나 `SSL_BUMP_MODE=off`로 바꾸세요. |
 | 클라이언트 오류: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump가 켜져 있는데 해당 클라이언트나 도구가 CA를 신뢰하지 않습니다. [CA 신뢰 등록](#클라이언트에-ca-신뢰-등록)을 참고하세요. |
 | CA를 등록했는데도 특정 앱만 프록시를 거치면 실패 | 인증서 고정을 쓰는 앱일 가능성이 큽니다. 그 앱의 도메인을 `ssl-splice-domains.list`에 추가하고 reconfigure 하세요. |
@@ -653,11 +692,11 @@ git push origin main 1.1.0
 | HTTPS가 전혀 캐시되지 않음 | `off` 모드와 splice된 사이트(`TCP_TUNNEL`)에서는 정상 동작입니다. HTTPS를 캐시하려면 SSL-Bump를 쓰세요. |
 | 항상 `TCP_MISS` | 캐시할 수 없는 응답이거나(`Cache-Control: no-store/private`), 만료 헤더가 없는 `?` 포함 URL입니다(`squid.conf`가 이런 URL에는 기본 유효기간을 주지 않음). |
 | 투명 방식: Squid로 트래픽이 오지 않음 | `NetworkMode`가 `host`인지, `sudo iptables -t nat -S`로 규칙이 있는지 확인하세요. |
-| `Bind for 0.0.0.0:13128 failed` / address in use | 다른 프로세스가 포트를 쓰고 있습니다. `ss -ltnp \| grep 1312`로 확인하세요. |
+| `Bind for 0.0.0.0:13128 failed` / address in use | 다른 프로세스가 포트(13128 또는 지정한 포트)를 쓰고 있습니다. `.env`에서 다른 포트를 고르거나 그 프로세스를 멈추세요. `ss -ltnp \| grep 1312`로 확인하세요. |
 
 ## 보안 주의 사항
 
-- 사설망과 localhost 클라이언트만 프록시를 쓸 수 있습니다(`localnet` ACL). 13128 포트를 인터넷에 노출하지 마세요.
+- 사설망과 localhost 클라이언트만 프록시를 쓸 수 있습니다(`localnet` ACL). 프록시 포트(`SQUID_PORT`, 기본 13128)를 인터넷에 노출하지 마세요.
 - `access.log`와 `access_custom.log`에는 클라이언트가 요청한 URL이 기록됩니다. 호스트와 `logs/` 접근을 제한하세요.
 - **SSL-Bump 사용 시:**
   - **`certs/squid-ca.key`를 보호하세요.** 이 키를 가진 사람은 이 CA를 신뢰하는 모든 클라이언트에 대해 어떤 HTTPS 사이트든 위장할 수 있습니다. 권한 `600`으로 생성되고 git에서 제외됩니다. 클라이언트에는 절대 복사하지 마세요.

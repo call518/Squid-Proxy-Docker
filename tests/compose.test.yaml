@@ -11,6 +11,9 @@ services:
     environment:
       - SSL_BUMP_MODE=${SQT_MODE}
       - LOG_ROTATE_AT=${SQT_LOG_ROTATE_AT}
+      - SQUID_PORT=${SQT_SQUID_PORT}
+      - SQUID_INTERCEPT_HTTP_PORT=${SQT_INTERCEPT_HTTP_PORT}
+      - SQUID_INTERCEPT_HTTPS_PORT=${SQT_INTERCEPT_HTTPS_PORT}
     networks: [sqt]
     volumes:
       - ${SQT_SQUID_CONF}:/etc/squid/squid.conf:ro

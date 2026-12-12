@@ -4,16 +4,18 @@
 #   cp .env.template .env                      # SQUIDSTATS_VERSION
 #   cp squidstats.env.example squidstats.env   # then set the passwords and keys
 #   docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
-# Panel: http://127.0.0.1:5000 (user "admin", password FIRST_PASSWORD)
+# Panel: http://127.0.0.1:5000 (user "admin", password FIRST_PASSWORD); address
+# and port: SQUIDSTATS_PUBLISH_HOST and SQUIDSTATS_PORT in .env.
 # Transparent mode (host network): give the intercept override last, and keep
 # the panel on the host's loopback:
 #   SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
 #     -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
 #
 # SquidStats shares the Squid container's network, so it reaches the cache
-# manager as 127.0.0.1:13128, which squid.conf already allows ("localhost
-# manager"); the cache manager stays closed to everyone else. Its port 5000 is
-# therefore published on the Squid service.
+# manager as 127.0.0.1:<SQUID_PORT> (default 13128), which squid.conf already allows ("localhost
+# manager"); the cache manager stays closed to everyone else. Its port
+# (SQUIDSTATS_PORT, default 5000) is therefore published on the Squid service,
+# and must differ from Squid's three ports.
 #
 # Monitoring only: squid.conf and the logs are mounted read-only, so the
 # panel's Squid configuration features (ACLs, quotas, delay pools, ...) do not
@@ -21,12 +23,16 @@
 services:
   squid-container:
     ports:
-      - 127.0.0.1:5000:5000
+      # Panel: SQUIDSTATS_PUBLISH_HOST (default 127.0.0.1, this host only) and
+      # SQUIDSTATS_PORT (default 5000, same number on the host and inside).
+      - ${SQUIDSTATS_PUBLISH_HOST:-127.0.0.1}:${SQUIDSTATS_PORT:-5000}:${SQUIDSTATS_PORT:-5000}
 
   squidstats:
     # Built from the release in SQUIDSTATS_VERSION (.env); no release image is published. The Dockerfile
     # is the release's own, plus the libraries WeasyPrint needs for PDF
-    # reports (libpango, libharfbuzz-subset, a font), which it lacks.
+    # reports (libpango, libharfbuzz-subset, a font), which it lacks, and
+    # without its "EXPOSE 5000": this container shares the Squid container's
+    # network, so the panel port is published there (SQUIDSTATS_PORT).
     build:
       context: https://github.com/kaelthasmanu/SquidStats.git#${SQUIDSTATS_VERSION:?set SQUIDSTATS_VERSION in .env (cp .env.template .env)}
       dockerfile_inline: |
@@ -39,7 +45,6 @@ services:
             rm -rf /var/lib/apt/lists/*
         RUN pip install --no-cache-dir -r requirements.txt
         COPY . .
-        EXPOSE 5000
         CMD ["python", "app.py"]
     # Tagged with the same version: after a version change the tag is missing,
     # so the next start builds the new release.
@@ -51,22 +56,23 @@ services:
     env_file:
       - squidstats.env
     environment:
-      - TZ=Asia/Seoul
+      - TZ=${TIMEZONE:-Asia/Seoul}
       - SQUID_HOST=127.0.0.1
-      - SQUID_PORT=13128
+      - SQUID_PORT=${SQUID_PORT:-13128}
       - SQUID_LOG=/var/log/squid/access.log
       - SQUID_CACHE_LOG=/var/log/squid/cache.log
       - SQUID_CONFIG_PATH=/etc/squid/squid.conf
       - DATABASE_TYPE=SQLITE
       - DATABASE_STRING_CONNECTION=/opt/SquidStats/squidstats.db
       # Address the panel listens on, in the network it shares with Squid.
-      # Bridge mode: 0.0.0.0 (reached through the published 127.0.0.1:5000).
-      # Transparent mode (host network): 127.0.0.1, or a host address to open it there.
+      # Bridge mode: 0.0.0.0 (reached through the published port, see
+      # SQUIDSTATS_PUBLISH_HOST). Transparent mode (host network, no published
+      # ports): 127.0.0.1, or a host address to open it there.
       - LISTEN_HOST=${SQUIDSTATS_LISTEN_HOST:-0.0.0.0}
-      - LISTEN_PORT=5000
+      - LISTEN_PORT=${SQUIDSTATS_PORT:-5000}
       - FLASK_DEBUG=False
     volumes:
-      - ./logs:/var/log/squid:ro
+      - ${SQUID_LOGS_DIR:-./logs}:/var/log/squid:ro
       - ./squid.conf:/etc/squid/squid.conf:ro
-      - ./squidstats-data:/opt/SquidStats
+      - ${SQUIDSTATS_DATA_DIR:-./squidstats-data}:/opt/SquidStats
     restart: always

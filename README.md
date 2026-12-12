@@ -13,6 +13,7 @@ A self-hosted caching proxy built on Squid 7 (`squid-openssl`), packaged for Doc
 - [Modes at a Glance](#modes-at-a-glance)
 - [Requirements](#requirements)
 - [Repository Files](#repository-files)
+- [Settings (`.env`)](#settings-env)
 - [Quick Start (Basic Mode)](#quick-start-basic-mode)
 - [Pointing Clients at the Proxy](#pointing-clients-at-the-proxy)
 - [Transparent Mode (Intercept)](#transparent-mode-intercept)
@@ -42,7 +43,7 @@ A self-hosted caching proxy built on Squid 7 (`squid-openssl`), packaged for Doc
 
 ## Modes at a Glance
 
-How HTTPS is handled is chosen with `SSL_BUMP_MODE` in `docker-compose.yaml`:
+How HTTPS is handled is chosen with `SSL_BUMP_MODE` in `.env` (see [Settings](#settings-env)):
 
 | `SSL_BUMP_MODE` | HTTP | HTTPS | CA needed | For |
 |---|---|---|---|---|
@@ -65,13 +66,13 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 
 | File | Purpose |
 |---|---|
-| `docker-compose.yaml` | Main service definition. Uses explicit proxy mode with port `13128:13128`, and sets `SSL_BUMP_MODE`. |
+| `docker-compose.yaml` | Main service definition. Uses explicit proxy mode with port `SQUID_PORT:SQUID_PORT` (default `13128:13128`). Its main values (`SSL_BUMP_MODE` and others) come from `.env`, with defaults. See [Settings](#settings-env). |
 | `docker-compose.intercept.yaml` | Override that turns on transparent mode by switching the container to host networking. |
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | Optional SquidStats monitoring panel and its settings template. See [Monitoring](#monitoring-squidstats-optional). |
 | `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | Start scripts, one per setup. See [Operations](#operations). |
-| `squidstats.env`, `squidstats-data/` | SquidStats: your settings (with passwords and keys) and its database. Ignored by git. |
-| `.env.template` | Template for `.env`: settings that Docker Compose reads, such as `SQUIDSTATS_VERSION`. |
-| `.env` | Your Compose settings, copied from the template. Ignored by git. Needed for the SquidStats panel; Squid alone runs without it. |
+| `squidstats.env`, `squidstats-data/` | SquidStats: your settings (with passwords and keys) and its database (default `SQUIDSTATS_DATA_DIR`). Ignored by git. |
+| `.env.template` | Template for `.env`: settings that Docker Compose reads, such as `SSL_BUMP_MODE` and `SQUIDSTATS_VERSION`. |
+| `.env` | Your Compose settings, copied from the template. Ignored by git. Needed for the SquidStats panel; Squid alone runs without it, with the defaults. |
 | `squid.conf.template` | Template for `squid.conf`. Copy it once; see [Quick Start](#quick-start-basic-mode). |
 | `squid.conf` | Your Squid configuration, copied from the template: ACLs, cache, logs. It includes the mode-specific file. Ignored by git, so local edits stay local. |
 | `modes/off.conf` | Ports and rules for `SSL_BUMP_MODE=off`. |
@@ -83,12 +84,40 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `ssl-bump-domains.list` | SSL-Bump: sites that are **always decrypted**. |
 | `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
 | `certs/` | SSL-Bump: CA certificate and key. Ignored by git. |
-| `data/` | Disk cache. Ignored by git. |
-| `logs/` | `access.log` (standard format), `access_custom.log` (custom format) and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
+| `data/` | Disk cache (default `SQUID_DATA_DIR`). Ignored by git. |
+| `logs/` | Logs (default `SQUID_LOGS_DIR`): `access.log` (standard format), `access_custom.log` (custom format) and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
 | `domains.list`, `ips.list`, `domains.txt` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
+
+## Settings (`.env`)
+
+The main values of `docker-compose.yaml` are read from `.env` in the repository directory. Each has a default in `docker-compose.yaml`, equal to the value in `.env.template`, so Squid alone runs without `.env`. To change one:
+
+```bash
+cp .env.template .env      # once; then edit .env
+docker compose up -d       # or a run-*.sh script; recreates the container
+```
+
+| Setting | Default | Effect |
+|---|---|---|
+| `SQUID_IMAGE` | `call518/squid-openssl:7.7` | Squid image. |
+| `TIMEZONE` | `Asia/Seoul` | Time zone (`TZ`) of the Squid and SquidStats containers. `LOG_ROTATE_AT` uses it. |
+| `SSL_BUMP_MODE` | `off` | HTTPS handling: `off`, `splice` or `bump`. See [Advanced: HTTPS Caching (SSL-Bump)](#advanced-https-caching-ssl-bump). |
+| `LOG_ROTATE_AT` | `00:00` | Daily log rotation time (`HH:MM`) or `off`. See [Operations](#operations). |
+| `SQUID_PORT` | `13128` | Explicit proxy port that clients configure. Published on the host under the same number; the SquidStats panel uses it. See [Ports](#ports). |
+| `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT` | `13129`, `13130` | Transparent mode: ports that TCP 80 / 443 are redirected to. `iptables-intercept.example.sh` reads them from `.env` too. See [Ports](#ports). |
+| `SQUID_DATA_DIR` | `./data` | Host directory for the disk cache, for example on another disk. |
+| `SQUID_LOGS_DIR` | `./logs` | Host directory for the logs. The SquidStats panel reads the logs from here as well. |
+| `SQUIDSTATS_PORT` | `5000` | SquidStats panel port, the same number on the host and inside. It shares Squid's network, so it must differ from Squid's three ports. |
+| `SQUIDSTATS_PUBLISH_HOST` | `127.0.0.1` | Bridge mode: host address the panel is published on. `127.0.0.1` keeps it on this host; `0.0.0.0` or one host address opens it to other machines. |
+| `SQUIDSTATS_DATA_DIR` | `./squidstats-data` | Host directory for the panel's database. Host paths only, as for `SQUID_DATA_DIR`. |
+| `SQUIDSTATS_VERSION`, `SQUIDSTATS_LISTEN_HOST` | | SquidStats panel. See [Monitoring](#monitoring-squidstats-optional). |
+
+`SQUID_DATA_DIR` and `SQUID_LOGS_DIR` take host paths only; for another disk, give the path where it is mounted. A value that is not a path, such as `squid-data`, is read by Compose as a named volume, which `docker-compose.yaml` does not declare, so the start stops with `refers to undefined volume`. Relative paths start at the repository directory. Docker creates a missing directory, and Squid (uid 13, `proxy`) takes ownership of both at each start. To move an existing cache or logs, stop the container, copy the directory with its ownership (`cp -a data/. /mnt/cache/squid/`), set the path and start again. The examples in this README use `logs/`; with another `SQUID_LOGS_DIR`, read the logs there.
+
+Values set in the shell environment take precedence over `.env`. A newer `.env.template` does not change your `.env`; compare them after an update of this repository.
 
 ## Quick Start (Basic Mode)
 
@@ -209,10 +238,10 @@ sudo LAN_IF=eth1 ./iptables-intercept.example.sh
 ```
 
 The script does four things:
-- Redirects TCP 80 → 13129 and TCP 443 → 13130.
+- Redirects TCP 80 → `SQUID_INTERCEPT_HTTP_PORT` (default 13129) and TCP 443 → `SQUID_INTERCEPT_HTTPS_PORT` (default 13130). It reads both from the `.env` next to it, the one Docker Compose uses, so they match Squid's ports, and prints them before adding any rule. A value given in the environment takes precedence; `ENV_FILE` names another file.
 - Leaves destinations in `BYPASS_DST` alone (default `127.0.0.0/8`). Without this, local services on ports 80/443 of the proxy host would be redirected to Squid and refused with 403.
 - Excludes Squid's own outgoing traffic, by the uid of the `proxy` user (13), so that it is not redirected back to Squid.
-- Blocks direct connections to 13129/13130 from other machines.
+- Blocks direct connections to the two intercept ports from other machines.
 
 **Exceptions (`BYPASS_DST`):** in transparent mode, client settings such as `no_proxy` have no effect, because everything that matches the rules is redirected. `BYPASS_DST` is the equivalent: a space-separated list of destination CIDRs that are never intercepted. For example, to reach internal servers directly:
 
@@ -305,9 +334,16 @@ All ports are the same inside the container and on the host, in every mode.
 
 | Port | Mode | Purpose | Reachable from |
 |---|---|---|---|
-| 13128 | Explicit | Proxy port that clients configure | Bridge mode: published `13128:13128`. Host mode: host port 13128. |
-| 13129 | Transparent | Redirected HTTP (TCP 80) | Through iptables redirection only |
-| 13130 | Transparent | Redirected HTTPS (TCP 443) | Through iptables redirection only |
+| `SQUID_PORT` (default 13128) | Explicit | Proxy port that clients configure | Bridge mode: published `SQUID_PORT:SQUID_PORT`. Host mode: host port `SQUID_PORT`. |
+| `SQUID_INTERCEPT_HTTP_PORT` (default 13129) | Transparent | Redirected HTTP (TCP 80) | Through iptables redirection only |
+| `SQUID_INTERCEPT_HTTPS_PORT` (default 13130) | Transparent | Redirected HTTPS (TCP 443) | Through iptables redirection only |
+
+All three ports are set in `.env` and must be different port numbers (1–65535). At each start `entrypoint.sh` replaces the `@SQUID_PORT@`, `@SQUID_INTERCEPT_HTTP_PORT@` and `@SQUID_INTERCEPT_HTTPS_PORT@` placeholders in `modes/*.conf` with them, and prints `Ports: explicit ..., intercept HTTP ..., intercept HTTPS ...`. An invalid value stops the container with an `ERROR:` line naming the setting. Compose publishes `SQUID_PORT` (bridge mode), the SquidStats panel uses it, and `iptables-intercept.example.sh` reads the two intercept ports from the same `.env`. Apply a change with `docker compose up -d`. The examples in this README use the defaults.
+
+> [!IMPORTANT]
+> **Not set from `.env` — after changing a port, update by hand:**
+> - **iptables rules already applied** with the old intercept ports stay in place. Remove them first: run the same `iptables` commands with `-D` instead of `-A` and the **old** port numbers. Then run `iptables-intercept.example.sh` again.
+> - **Clients and firewalls:** update the clients' proxy settings (`SQUID_PORT`) and any host firewall rule for the old ports.
 
 ## Sites on Non-Standard Ports
 
@@ -324,7 +360,7 @@ Commented samples are ready to uncomment:
 
 Apply with `docker exec Squad-Proxy squid-openssl -k reconfigure`. List exact ports rather than wide ranges: a range lets clients open tunnels to any port in it. With SSL-Bump on, these sites are decrypted and cached like any others.
 
-**Transparent mode** – without a rule, traffic on other ports goes **directly** to the origin. It works unless it is firewalled, but it is not cached. Samples at the end of `iptables-intercept.example.sh` redirect 8443 → 13130 and 8080 → 13129. Redirect a port to 13130 only if **all** traffic on it is HTTPS, and to 13129 only if all of it is plain HTTP.
+**Transparent mode** – without a rule, traffic on other ports goes **directly** to the origin. It works unless it is firewalled, but it is not cached. Samples at the end of `iptables-intercept.example.sh` redirect 8443 to the HTTPS intercept port and 8080 to the HTTP one. Redirect a port to the HTTPS intercept port only if **all** traffic on it is HTTPS, and to the HTTP one only if all of it is plain HTTP.
 
 ## Advanced: HTTPS Caching (SSL-Bump)
 
@@ -356,10 +392,10 @@ The **local CA** consists of `certs/squid-ca.crt` (distributed to clients) and `
 # ./generate-ca.sh 7305     # or choose the number of days
 ```
 
-**2. Choose the mode** in `docker-compose.yaml` (see [Choosing what gets decrypted](#choosing-what-gets-decrypted)):
+**2. Choose the mode** in `.env` (see [Choosing what gets decrypted](#choosing-what-gets-decrypted)):
 
-```yaml
-      - SSL_BUMP_MODE=bump      # or splice
+```
+SSL_BUMP_MODE=bump      # or splice
 ```
 
 **3. Apply and verify**
@@ -377,7 +413,7 @@ The first `GET https://...` line ends with `TCP_MISS`, and the second with `TCP_
 
 **4. Trust the CA on every client** (next section).
 
-To turn it off again, set `SSL_BUMP_MODE=off` and run `docker compose up -d`. The cache in `data/` is kept.
+To turn it off again, set `SSL_BUMP_MODE=off` in `.env` and run `docker compose up -d`. The cache in `data/` is kept.
 
 ### Trusting the CA on clients
 
@@ -413,7 +449,7 @@ Squid makes the decision for each HTTPS connection based on the site name (SNI).
 |---|---|---|
 | 1 | Site is in `ssl-splice-domains.list` → **splice** (never decrypt) | file |
 | 2 | Site is in `ssl-bump-domains.list` → **bump** (decrypt, cacheable) | file |
-| 3 | Any other site → `splice` if `SSL_BUMP_MODE=splice`, `bump` if `SSL_BUMP_MODE=bump` | `docker-compose.yaml` |
+| 3 | Any other site → `splice` if `SSL_BUMP_MODE=splice`, `bump` if `SSL_BUMP_MODE=bump` | `.env` |
 
 | `SSL_BUMP_MODE` | Effect | Suits |
 |---|---|---|
@@ -434,7 +470,7 @@ pypi.org                 # exactly pypi.org
 | What changed | Apply with |
 |---|---|
 | `ssl-bump-domains.list` / `ssl-splice-domains.list` | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
-| `SSL_BUMP_MODE` in `docker-compose.yaml` | `docker compose up -d` (recreates the container) |
+| `SSL_BUMP_MODE` in `.env` | `docker compose up -d` (recreates the container) |
 
 > An empty list is valid. Squid then logs `WARNING: empty ACL ...` at startup, which is harmless.
 
@@ -475,7 +511,7 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 
 The scripts do not apply iptables rules (transparent mode, see [Transparent Mode](#transparent-mode-intercept)) or create `.env` and `squidstats.env` (panel, see [Monitoring](#monitoring-squidstats-optional)).
 
-**Log rotation:** the container rotates `access.log`, `access_custom.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `docker-compose.yaml` (default `00:00`, in the container's `TZ`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
+**Log rotation:** the container rotates `access.log`, `access_custom.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `.env` (default `00:00`, in the container's time zone, `TIMEZONE`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
 
 **Access logs:** `squid.conf` has two `access_log` lines, so every request is written to both files:
 
@@ -530,12 +566,12 @@ docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 ```
 
 - The first start builds the SquidStats image of the release in `SQUIDSTATS_VERSION` (about 2 minutes); later starts reuse it.
-- **Another release:** change `SQUIDSTATS_VERSION` in `.env` and start again. That one value names both the release that is built and the image tag (`squidstats:<version>`), so the new release is built automatically. A newer `.env.template` does not change your `.env`; compare them after an update of this repository.
+- **Another release:** change `SQUIDSTATS_VERSION` in `.env` and start again. That one value names both the release that is built and the image tag (`squidstats:<version>`), so the new release is built automatically.
 - The Squid container is recreated as well, so the proxy is down for a few seconds.
 
 **3. Open the panel**
 
-- On the Docker host: `http://127.0.0.1:5000`. The dashboard needs no login.
+- On the Docker host: `http://127.0.0.1:5000` (`SQUIDSTATS_PUBLISH_HOST` and `SQUIDSTATS_PORT` in `.env`). The dashboard needs no login.
 - **Admin** pages: user `admin`, password `FIRST_PASSWORD`.
 - `FIRST_PASSWORD` is used only once, when the `admin` user is created at the first start. Changing it later has no effect; change the password in the panel instead. To start over with the current value, stop the panel, delete `squidstats-data/` (this also deletes the collected statistics) and start again.
 
@@ -568,9 +604,9 @@ COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
 
 ### How it connects
 
-SquidStats shares the Squid container's network, so it reaches the cache manager as `127.0.0.1:13128`, which `squid.conf` already allows (`http_access allow localhost manager`). The cache manager stays closed to everyone else. The panel reads `logs/access.log` (standard format) and keeps its database in `squidstats-data/`.
+SquidStats shares the Squid container's network, so it reaches the cache manager as `127.0.0.1:<SQUID_PORT>` (default 13128), which `squid.conf` already allows (`http_access allow localhost manager`). The cache manager stays closed to everyone else. The panel reads `logs/access.log` (standard format) and keeps its database in `squidstats-data/`.
 
-The panel's port is published on `127.0.0.1` only. Before opening it to other machines (`5000:5000` in `docker-compose.squidstats.yaml`), set a strong password; the panel is a third-party application whose access control this repository does not test.
+The panel's port is published on `127.0.0.1` only, by default. Before opening it to other machines (`SQUIDSTATS_PUBLISH_HOST=0.0.0.0`, or one host address, in `.env`), set a strong password; the panel is a third-party application whose access control this repository does not test.
 
 **Transparent mode:** the panel shares Squid's network there too, which is then the host's network. Port publishing does not apply there, so set where the panel listens with `SQUIDSTATS_LISTEN_HOST` (default `0.0.0.0`, all of the host's interfaces), and give the intercept override last:
 
@@ -598,19 +634,20 @@ uv run pytest tests/test_off.py  # one file
 
 | File | What it checks |
 |---|---|
-| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only; with the intercept override: no published ports and the chosen listen address) and the test override. One `SQUIDSTATS_VERSION` names both the built release and the image tag, and the overlay stops without it. The local files (`.env`, `squidstats.env`, `squidstats-data/`) are ignored by git. |
+| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only by default, no `EXPOSE`; `SQUIDSTATS_PORT`, `SQUIDSTATS_PUBLISH_HOST` and `SQUIDSTATS_DATA_DIR` are used; with the intercept override: no published ports and the chosen listen address) and the test override. Without `.env` the settings take their defaults, equal to `.env.template`, and values in an env file reach the Squid service, including `SQUID_PORT` (published as the same number, and the panel's port) and the cache and log directories (also the panel's log mount); a name instead of a path stops with `refers to undefined volume`. One `SQUIDSTATS_VERSION` names both the built release and the image tag, and the overlay stops without it. The local files (`.env`, `squidstats.env`, `squidstats-data/`) are ignored by git. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
-| `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, and `bump` without a CA, all exit with a clear message. |
+| `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, an invalid port (out of range, not a number) in any of the three port settings, two equal ports, and `bump` without a CA, all exit with a clear message. |
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. A request is logged in both `access.log` (standard format) and `access_custom.log` (custom format). `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
 | `test_splice.py` | Only the bump list is decrypted. |
-| `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf.template` sample is uncommented. |
-| `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, direct access to 13129/13130 is blocked, and `BYPASS_DST` destinations (127.0.0.1 by default) are not intercepted. |
+| `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf.template` sample is uncommented. Another `SQUID_PORT` moves the explicit proxy port in `off` and `bump` modes, and 13128 is then closed. |
+| `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, direct access to the intercept ports is blocked, and `BYPASS_DST` destinations (127.0.0.1 by default) are not intercepted. |
+| `test_intercept_ports.py` | Non-default ports from `.env`: Squid listens on them, `iptables-intercept.example.sh` reads them from a `.env` (defaults without one; the environment takes precedence) and redirects to them, and a gateway client is intercepted. Invalid or equal ports stop the script before any rule is added. |
 | `test_policy_route.py` | `iptables-policy-route.example.sh`: a client with no proxy settings behind a gateway container reaches a separate Squid container, with Squid on the client LAN (`off`, `bump`) and on its own network (`off`). Squid sees the client's own address, logs `ORIGINAL_DST` and caches. Also the rule order, the `BYPASS_DST` default and `none`, that a re-run replaces the rules, `status` (including a missing `ip_forward`) and `remove`, and that invalid values stop the script before any rule is added. |
 | `test_logrotate.py` | `squid-openssl -k rotate` works while Squid runs in the foreground, and the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes). |
 | `test_restart.py` | After Squid is killed without a clean shutdown (as on a Windows reboot or a Docker Desktop restart), the same container starts again and serves requests: the leftover PID file does not stop it. |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
-| `test_squidstats.py` (marker `squidstats`) | The SquidStats overlay with the real Squid service: the panel answers, reads the cache manager without being denied and logs no errors, PDF reports can be rendered, `SQUIDSTATS_LISTEN_HOST=127.0.0.1` keeps the panel to the shared network namespace, and the cache manager stays closed to other clients. The first run builds the image from GitHub (about 2 minutes). |
+| `test_squidstats.py` (marker `squidstats`) | The SquidStats overlay with the real Squid service: the panel answers, reads the cache manager without being denied and logs no errors, PDF reports can be rendered, `SQUIDSTATS_LISTEN_HOST=127.0.0.1` keeps the panel to the shared network namespace, another `SQUIDSTATS_PORT` moves the panel, and the cache manager stays closed to other clients. The first run builds the image from GitHub (about 2 minutes). |
 | `test_changelog.py` | `scripts/generate_changelog.py` against a faked Git history (no Docker needed). |
 
 Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host. The policy-routing tests use containers on Docker networks, not separate machines or VMs.
@@ -641,8 +678,10 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 
 | Symptom | Cause / Fix |
 |---|---|
-| Container exits: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | Fix the value in `docker-compose.yaml`. |
+| Container exits: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | Fix the value in `.env`. |
 | Container exits: `ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off'` | Use two-digit hours, for example `03:00`, not `3:00`. |
+| Container exits: `ERROR: SQUID_PORT must be a port number 1-65535` (or `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT`) | Fix that value in `.env`: a number without leading zeros. |
+| Container exits: `ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different` | Give the three ports different numbers in `.env`. |
 | Container exits: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump` need the CA. Run `./generate-ca.sh`, or set `SSL_BUMP_MODE=off`. |
 | Client error: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump is on and that client or tool does not trust the CA. See [Trusting the CA on clients](#trusting-the-ca-on-clients). |
 | An app fails through the proxy even though the CA is trusted | The app probably pins certificates. Add its domains to `ssl-splice-domains.list`, then reconfigure. |
@@ -651,11 +690,11 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 | HTTPS is never cached | Expected in `off` mode, and for spliced sites (`TCP_TUNNEL`). Use SSL-Bump to cache HTTPS. |
 | Always `TCP_MISS` | The response is not cacheable (`Cache-Control: no-store/private`), or it is a URL with `?` that has no explicit expiry headers (`squid.conf` gives such URLs no default freshness). |
 | Transparent mode: nothing reaches Squid | Check that `NetworkMode` is `host`, and check the rules with `sudo iptables -t nat -S`. |
-| `Bind for 0.0.0.0:13128 failed` / address in use | Another process uses the port. Find it with `ss -ltnp \| grep 1312`. |
+| `Bind for 0.0.0.0:13128 failed` / address in use | Another process uses the port (13128, or the port you set); choose another port in `.env`, or stop that process. Find it with `ss -ltnp \| grep 1312`. |
 
 ## Security Notes
 
-- Only private-network and localhost clients may use the proxy (the `localnet` ACL). Do not expose port 13128 to the Internet.
+- Only private-network and localhost clients may use the proxy (the `localnet` ACL). Do not expose the proxy port (`SQUID_PORT`, default 13128) to the Internet.
 - `access.log` and `access_custom.log` record the URLs that clients request. Restrict access to the host and to `logs/`.
 - **With SSL-Bump:**
   - **Protect `certs/squid-ca.key`.** Anyone who holds it can impersonate any HTTPS site to every client that trusts your CA. It is created with mode `600` and is ignored by git. Never copy it to clients.

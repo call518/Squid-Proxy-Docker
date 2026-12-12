@@ -1,17 +1,26 @@
+# Settings marked ${...} come from .env (cp .env.template .env); the value
+# after ":-" is used when .env does not set it.
 services:
   squid-container:
     #image: ubuntu/squid:7.2-26.04_stable
-    image: call518/squid-openssl:7.7
+    image: ${SQUID_IMAGE:-call518/squid-openssl:7.7}
     environment:
-      - TZ=Asia/Seoul
+      - TZ=${TIMEZONE:-Asia/Seoul}
       # HTTPS handling: off (no decryption, no CA) | splice | bump (need ./generate-ca.sh)
-      - SSL_BUMP_MODE=bump
+      - SSL_BUMP_MODE=${SSL_BUMP_MODE:-off}
       # Daily log rotation time (HH:MM, TZ above) | off; files kept: logfile_rotate in squid.conf
-      - LOG_ROTATE_AT=00:00
+      - LOG_ROTATE_AT=${LOG_ROTATE_AT:-00:00}
+      # Ports Squid listens on (entrypoint.sh writes them into modes/*.conf):
+      # explicit proxy, transparent HTTP, transparent HTTPS
+      - SQUID_PORT=${SQUID_PORT:-13128}
+      - SQUID_INTERCEPT_HTTP_PORT=${SQUID_INTERCEPT_HTTP_PORT:-13129}
+      - SQUID_INTERCEPT_HTTPS_PORT=${SQUID_INTERCEPT_HTTPS_PORT:-13130}
     container_name: Squad-Proxy
     command: ["/bin/sh", "/usr/local/bin/squid-entrypoint.sh"]
     ports:
-      - 13128:13128
+      # Same port on the host and in the container (SQUID_PORT in .env). The
+      # intercept override uses the host network and publishes no ports.
+      - ${SQUID_PORT:-13128}:${SQUID_PORT:-13128}
     volumes:
       - ./squid.conf:/etc/squid/squid.conf:ro
       - ./modes:/etc/squid/modes:ro
@@ -21,13 +30,8 @@ services:
       - ./ssl-splice-domains.list:/etc/squid/ssl-splice-domains.txt:ro
       - ./certs:/etc/squid/certs:ro
       - ./entrypoint.sh:/usr/local/bin/squid-entrypoint.sh:ro
-      - ./data:/var/spool/squid
-      - ./logs:/var/log/squid
+      # Cache and logs: host directories (SQUID_DATA_DIR, SQUID_LOGS_DIR in .env)
+      - ${SQUID_DATA_DIR:-./data}:/var/spool/squid
+      - ${SQUID_LOGS_DIR:-./logs}:/var/log/squid
     restart: always
     #restart: unless-stopped
-
-volumes:
-  squid-data:
-    name: squid-data
-  squid-logs:
-    name: squid-logs

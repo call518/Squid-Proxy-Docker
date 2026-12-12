@@ -23,7 +23,7 @@ acl Safe_ports port 488				# gss-http
 #acl Safe_ports port 777				# multiling http
 #acl Safe_ports port 1025-65535		# unregistered ports
 
-# Sites on non-standard ports (explicit proxy mode, port 13128).
+# Sites on non-standard ports (explicit proxy mode, port SQUID_PORT in .env).
 # By default only HTTPS:443 and HTTP:80 are allowed; other ports are denied
 # (TCP_DENIED / 403). To allow one, uncomment and adjust BOTH lines of a pair.
 # Prefer listing exact ports over ranges: a range lets clients open tunnels
@@ -41,7 +41,7 @@ acl Safe_ports port 488				# gss-http
 #acl Safe_ports port 8080
 
 # Allow manager console (cache manager, e.g. mgr:info) from localhost only.
-# Before the Safe_ports rule: manager URLs use the proxy's own port (13128),
+# Before the Safe_ports rule: manager URLs use the proxy's own port (SQUID_PORT),
 # which is not in Safe_ports.
 http_access allow localhost manager
 #http_access allow localnet manager
@@ -71,9 +71,12 @@ http_access allow localnet
 http_access deny all
 
 # Ports and SSL-Bump (mode specific)
-# Ports: 13128 explicit proxy, 13129/13130 transparent HTTP/HTTPS. Same numbers
-# inside the container and on the host (bridge mapping 13128:13128, or host network).
-# entrypoint.sh writes /etc/squid/mode.conf from SSL_BUMP_MODE:
+# Ports, all set in .env: SQUID_PORT (default 13128) explicit proxy,
+# SQUID_INTERCEPT_HTTP_PORT / SQUID_INTERCEPT_HTTPS_PORT (13129 / 13130)
+# transparent HTTP/HTTPS. Same numbers inside the container and on the host
+# (bridge mapping SQUID_PORT:SQUID_PORT, or host network).
+# entrypoint.sh writes /etc/squid/mode.conf from SSL_BUMP_MODE, with the
+# @...@ port placeholders replaced:
 #   off           -> modes/off.conf       (no decryption, no CA)
 #   splice | bump -> modes/ssl-bump.conf  (+ "ssl_bump <splice|bump> all")
 # (no trailing comment allowed on an include line)

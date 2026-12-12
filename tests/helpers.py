@@ -19,6 +19,7 @@ TESTS_DIR = REPO_DIR / "tests"
 
 SERVICE = "squid-container"
 PROXY_HOST = SERVICE
+# Tests run with the default ports (13128, 13129, 13130) unless a test sets others.
 PROXY = f"http://{PROXY_HOST}:13128"
 CLIENT_IMAGE = "squid-proxy-test-client"
 
@@ -97,6 +98,9 @@ class Squid:
         bump_list: Path | None = None,
         splice_list: Path | None = None,
         log_rotate_at: str = "00:00",
+        squid_port: str = "13128",
+        intercept_http_port: str = "13129",
+        intercept_https_port: str = "13130",
     ) -> None:
         """Set the SQT_* variables; unspecified ones fall back to the defaults.
 
@@ -116,6 +120,9 @@ class Squid:
             "SQT_BUMP_LIST": str(bump_list or self.tmp / "bump.list"),
             "SQT_SPLICE_LIST": str(splice_list or self.tmp / "splice.list"),
             "SQT_LOG_ROTATE_AT": log_rotate_at,
+            "SQT_SQUID_PORT": squid_port,
+            "SQT_INTERCEPT_HTTP_PORT": intercept_http_port,
+            "SQT_INTERCEPT_HTTPS_PORT": intercept_https_port,
         }
 
     def _up(self) -> None:
@@ -127,8 +134,9 @@ class Squid:
         """(Re)create the container and wait until all three ports listen."""
         self.configure(mode, **kwargs)
         self._up()
+        ready = f"local=0.0.0.0:{self.env['SQT_INTERCEPT_HTTPS_PORT']}"
         for _ in range(60):
-            if "local=0.0.0.0:13130" in self.logs():
+            if ready in self.logs():
                 return
             if not self.running():
                 raise RuntimeError(f"squid exited during start:\n{self.logs()}")
@@ -209,19 +217,26 @@ def client(
     return run(args).stdout
 
 
-def apply_rules(network: str, env: str = "") -> str:
+def run_rules(network: str, env: str = "", env_file: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run iptables-intercept.example.sh with LAN_IF=eth0 (plus env) in a network namespace.
 
-    Returns the resulting nat PREROUTING and OUTPUT rules.
+    The script sits at /ipt.sh, so it reads /.env: env_file if given, else none
+    (the defaults). On success, the nat PREROUTING and OUTPUT rules follow its output.
     """
-    result = run(
+    return run(
         [
             "docker", "run", "--rm", "--network", network, "--cap-add", "NET_ADMIN",
             "-v", f"{REPO_DIR / 'iptables-intercept.example.sh'}:/ipt.sh:ro",
+            *(["-v", f"{env_file}:/.env:ro"] if env_file else []),
             CLIENT_IMAGE, "bash", "-c",
             f"LAN_IF=eth0 {env} /ipt.sh && iptables -t nat -S PREROUTING && iptables -t nat -S OUTPUT",
         ]
     )  # fmt: skip
+
+
+def apply_rules(network: str, env: str = "", env_file: Path | None = None) -> str:
+    """run_rules(), which must succeed; returns its output (ports line and rules)."""
+    result = run_rules(network, env, env_file)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
 

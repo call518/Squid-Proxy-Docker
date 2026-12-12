@@ -3,13 +3,15 @@
 # Intercept mode needs Squid in the host network namespace so it can look up
 # the original destination of NAT-redirected connections. In this mode Squid
 # listens directly on the host:
-#   13128 explicit proxy (same port as bridge mode)
-#   13129 intercepted HTTP  (redirect TCP 80 here)
-#   13130 intercepted HTTPS (redirect TCP 443 here)
+#   SQUID_PORT                  explicit proxy (default 13128, same as bridge mode)
+#   SQUID_INTERCEPT_HTTP_PORT   intercepted HTTP  (default 13129; TCP 80 is redirected here)
+#   SQUID_INTERCEPT_HTTPS_PORT  intercepted HTTPS (default 13130; TCP 443 is redirected here)
+# All three come from .env.
 #
 # Usage:
 #   docker compose -f docker-compose.yaml -f docker-compose.intercept.yaml up -d
-# Then add NAT rules on the host (see iptables-intercept.example.sh).
+# Then add NAT rules on the host (see iptables-intercept.example.sh); the
+# script reads the two intercept ports from the same .env.
 services:
   squid-container:
     network_mode: host
