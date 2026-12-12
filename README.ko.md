@@ -70,6 +70,7 @@ HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설�
 | `docker-compose.intercept.yaml` | 투명 방식을 켜는 override 파일입니다. 컨테이너를 host 네트워크로 전환합니다. |
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | 선택 사항인 SquidStats 모니터링 패널과 그 설정 템플릿입니다. [모니터링](#모니터링-squidstats-선택) 참고 |
 | `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | 구성별 시작 스크립트입니다. [운영](#운영) 참고 |
+| `reload-squid-conf.sh` | 실행 중인 컨테이너에서 설정을 검사하거나(`check`), 검사한 뒤 재시작 없이 다시 읽게 합니다(`apply`). [운영](#운영) 참고 |
 | `squidstats.env`, `squidstats-data/` | SquidStats: 내 설정(비밀번호, 키 포함)과 DB(`SQUIDSTATS_DATA_DIR` 기본값)입니다. git에서 제외됩니다. |
 | `.env.template` | `.env`의 템플릿입니다. Docker Compose가 읽는 설정(`SSL_BUMP_MODE`, `SQUIDSTATS_VERSION` 등)이 들어 있습니다. |
 | `.env` | 템플릿에서 복사한 내 Compose 설정입니다. git에서 제외됩니다. SquidStats 패널에 필요하며, Squid만 쓸 때는 없어도 기본값으로 동작합니다. |
@@ -496,6 +497,7 @@ docker compose restart
 | SquidStats 패널과 함께 시작 | [모니터링](#모니터링-squidstats-선택) 참고 |
 | 중지 | `docker compose down` |
 | `squid.conf`, `modes/*.conf` 또는 도메인 목록 다시 읽기 | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
+| 같은 작업, 검사 후 반영 | `./reload-squid-conf.sh check`(문법 검사만) 또는 `./reload-squid-conf.sh apply`(검사 후 다시 읽기). 둘 다 먼저 컨테이너가 현재 `./squid.conf`를 보고 있는지 확인합니다. `apply`는 검사를 통과할 때만 다시 읽게 하고, 그 뒤 Squid가 계속 실행 중인지 확인합니다. |
 | 재시작 (`entrypoint.sh`도 다시 실행) | `docker compose restart` |
 | 컨테이너 출력 | `docker logs Squad-Proxy` |
 | 접근 / 캐시 로그 | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |

@@ -70,6 +70,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `docker-compose.intercept.yaml` | Override that turns on transparent mode by switching the container to host networking. |
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | Optional SquidStats monitoring panel and its settings template. See [Monitoring](#monitoring-squidstats-optional). |
 | `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | Start scripts, one per setup. See [Operations](#operations). |
+| `reload-squid-conf.sh` | Checks the configuration in the running container (`check`), or checks it and reloads it without a restart (`apply`). See [Operations](#operations). |
 | `squidstats.env`, `squidstats-data/` | SquidStats: your settings (with passwords and keys) and its database (default `SQUIDSTATS_DATA_DIR`). Ignored by git. |
 | `.env.template` | Template for `.env`: settings that Docker Compose reads, such as `SSL_BUMP_MODE` and `SQUIDSTATS_VERSION`. |
 | `.env` | Your Compose settings, copied from the template. Ignored by git. Needed for the SquidStats panel; Squid alone runs without it, with the defaults. |
@@ -494,6 +495,7 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | Start with the SquidStats panel | See [Monitoring](#monitoring-squidstats-optional) |
 | Stop | `docker compose down` |
 | Reload `squid.conf`, `modes/*.conf` or the domain lists | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
+| Same, with checks first | `./reload-squid-conf.sh check` (syntax only) or `./reload-squid-conf.sh apply` (check, then reload). Both first confirm the container sees the current `./squid.conf`; `apply` reloads only if the check passes and then confirms Squid is still running. |
 | Restart (also re-runs `entrypoint.sh`) | `docker compose restart` |
 | Container output | `docker logs Squad-Proxy` |
 | Access / cache logs | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
