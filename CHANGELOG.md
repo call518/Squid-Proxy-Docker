@@ -4,6 +4,10 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.0.9](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.8...1.0.9) - 2026-12-12
+
+- Remove a stale Squid PID file on container start to stop a restart loop ([42c131b](https://github.com/call518/Squid-Proxy-Docker/commit/42c131bb867b0c3280be6ee56e6497b110a92764))
+
 ## [1.0.8](https://github.com/call518/Squid-Proxy-Docker/compare/1.0.7...1.0.8) - 2026-12-11
 
 - Add policy-routing gateway script for transparent mode with Squid on another host ([e725407](https://github.com/call518/Squid-Proxy-Docker/commit/e725407b11735e17248dbbbe0b658354c16c52ba))
