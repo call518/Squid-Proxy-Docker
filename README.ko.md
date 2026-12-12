@@ -70,6 +70,8 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | 선택 사항인 SquidStats 모니터링 패널과 그 설정 템플릿입니다. [모니터링](#모니터링-squidstats-선택) 참고 |
 | `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | 구성별 시작 스크립트입니다. [운영](#운영) 참고 |
 | `squidstats.env`, `squidstats-data/` | SquidStats: 내 설정(비밀번호, 키 포함)과 DB입니다. git에서 제외됩니다. |
+| `.env.template` | `.env`의 템플릿입니다. Docker Compose가 읽는 설정(`SQUIDSTATS_VERSION` 등)이 들어 있습니다. |
+| `.env` | 템플릿에서 복사한 내 Compose 설정입니다. git에서 제외됩니다. SquidStats 패널에 필요하며, Squid만 쓸 때는 없어도 됩니다. |
 | `squid.conf.template` | `squid.conf`의 템플릿입니다. 한 번 복사해서 씁니다. [빠른 시작](#빠른-시작-기본-모드) 참고 |
 | `squid.conf` | 템플릿에서 복사한 실제 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. git에서 제외되므로 로컬 수정이 커밋되지 않습니다. |
 | `modes/off.conf` | `SSL_BUMP_MODE=off`용 포트와 규칙 |
@@ -473,7 +475,7 @@ docker compose restart
 | `./run-squid-intercept.sh` | 투명 (host 네트워크) | 없음 | + `docker-compose.intercept.yaml` |
 | `./run-squid-intercept-and-squidstats.sh` | 투명 (host 네트워크) | 있음, 호스트의 `127.0.0.1:5000` (`SQUIDSTATS_LISTEN_HOST`로 변경 가능) | + 둘 다 |
 
-스크립트는 iptables 규칙을 적용하지 않고(투명 방식, [투명 방식](#투명-방식-intercept) 참고), `squidstats.env`도 만들지 않습니다(패널, [모니터링](#모니터링-squidstats-선택) 참고).
+스크립트는 iptables 규칙을 적용하지 않고(투명 방식, [투명 방식](#투명-방식-intercept) 참고), `.env`와 `squidstats.env`도 만들지 않습니다(패널, [모니터링](#모니터링-squidstats-선택) 참고).
 
 **로그 회전:** 컨테이너가 `docker-compose.yaml`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너의 `TZ` 기준)에 하루 한 번 `access.log`, `access_custom.log`, `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
 
@@ -508,7 +510,8 @@ SSL-Bump에서 복호화된 HTTPS 연결은 `CONNECT` 줄 다음에 `GET https:/
 **1. 설정 파일 만들기 (최초 1회)**
 
 ```bash
-cp squidstats.env.example squidstats.env
+cp .env.template .env                       # SQUIDSTATS_VERSION: SquidStats 릴리스
+cp squidstats.env.example squidstats.env    # 패널 비밀번호와 키
 python3 -c 'import secrets; print(secrets.token_hex(32))'   # 두 번 실행: 아래 키마다 값 하나씩
 ```
 
@@ -520,7 +523,7 @@ python3 -c 'import secrets; print(secrets.token_hex(32))'   # 두 번 실행: �
 | `SECRET_KEY` | 위 명령 출력 중 하나 |
 | `JWT_SECRET_KEY` | 나머지 출력 |
 
-`squidstats.env`는 git에서 제외됩니다.
+두 파일 모두 git에서 제외됩니다. `.env`가 없으면 `set SQUIDSTATS_VERSION in .env (cp .env.template .env)`를 출력하고 기동하지 않습니다.
 
 **2. Squid와 패널 기동**
 
@@ -528,7 +531,8 @@ python3 -c 'import secrets; print(secrets.token_hex(32))'   # 두 번 실행: �
 docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 ```
 
-- 첫 기동 때 `2.6.1` 릴리스로 SquidStats 이미지를 빌드합니다(약 2분). 이후에는 만들어 둔 이미지를 씁니다.
+- 첫 기동 때 `SQUIDSTATS_VERSION`의 릴리스로 SquidStats 이미지를 빌드합니다(약 2분). 이후에는 만들어 둔 이미지를 씁니다.
+- **다른 릴리스로 바꾸기:** `.env`의 `SQUIDSTATS_VERSION`을 바꾸고 다시 기동합니다. 이 값 하나가 빌드할 릴리스와 이미지 태그(`squidstats:<버전>`)를 함께 정하므로, 새 릴리스가 자동으로 빌드됩니다. 저장소를 업데이트해서 `.env.template`이 바뀌어도 내 `.env`는 그대로이니 두 파일을 비교해 보세요.
 - Squid 컨테이너도 다시 만들어지므로 몇 초 동안 프록시가 끊깁니다.
 
 **3. 패널 열기**
@@ -549,7 +553,7 @@ docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 | 패널 출력 보기 | `docker logs Squad-Proxy-Stats` |
 | Squid만 쓰도록 되돌리기 | `./run-squid.sh` |
 
-`docker compose ...`만 입력하려면 저장소 디렉터리의 `.env` 파일(Docker Compose가 읽음)에 다음 줄을 넣습니다.
+`docker compose ...`만 입력하려면 `.env`에서 다음 줄의 주석을 풉니다.
 
 ```
 COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
@@ -592,11 +596,11 @@ uv run pytest -m "not clients and not squidstats"   # 클라이언트 이미지 
 uv run pytest tests/test_off.py  # 파일 하나만
 ```
 
-**격리:** 실행마다 별도의 Compose 프로젝트와 네트워크, 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 테스트는 로컬 `squid.conf`가 아니라 `squid.conf.template`을 씁니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
+**격리:** 실행마다 별도의 Compose 프로젝트와 네트워크, 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 테스트는 로컬 `squid.conf`와 `.env`가 아니라 `squid.conf.template`과 `.env.template`을 씁니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
 
 | 파일 | 확인하는 내용 |
 |---|---|
-| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 127.0.0.1에만. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. SquidStats 로컬 파일이 git에서 제외되는지 |
+| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 127.0.0.1에만. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. `SQUIDSTATS_VERSION` 하나가 빌드할 릴리스와 이미지 태그를 함께 정하고, 값이 없으면 overlay가 멈추는지. 로컬 파일(`.env`, `squidstats.env`, `squidstats-data/`)이 git에서 제외되는지 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
 | `test_errors.py` | 잘못된 `SSL_BUMP_MODE`나 `LOG_ROTATE_AT`, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. 요청이 `access.log`(표준 형식)와 `access_custom.log`(사용자 정의 형식)에 함께 기록됨. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |

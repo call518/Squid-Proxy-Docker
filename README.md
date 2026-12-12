@@ -70,6 +70,8 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `docker-compose.squidstats.yaml`, `squidstats.env.example` | Optional SquidStats monitoring panel and its settings template. See [Monitoring](#monitoring-squidstats-optional). |
 | `run-squid.sh`, `run-squid-and-squidstats.sh`, `run-squid-intercept.sh`, `run-squid-intercept-and-squidstats.sh` | Start scripts, one per setup. See [Operations](#operations). |
 | `squidstats.env`, `squidstats-data/` | SquidStats: your settings (with passwords and keys) and its database. Ignored by git. |
+| `.env.template` | Template for `.env`: settings that Docker Compose reads, such as `SQUIDSTATS_VERSION`. |
+| `.env` | Your Compose settings, copied from the template. Ignored by git. Needed for the SquidStats panel; Squid alone runs without it. |
 | `squid.conf.template` | Template for `squid.conf`. Copy it once; see [Quick Start](#quick-start-basic-mode). |
 | `squid.conf` | Your Squid configuration, copied from the template: ACLs, cache, logs. It includes the mode-specific file. Ignored by git, so local edits stay local. |
 | `modes/off.conf` | Ports and rules for `SSL_BUMP_MODE=off`. |
@@ -471,7 +473,7 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | `./run-squid-intercept.sh` | Transparent (host network) | No | + `docker-compose.intercept.yaml` |
 | `./run-squid-intercept-and-squidstats.sh` | Transparent (host network) | Yes, host's `127.0.0.1:5000` (`SQUIDSTATS_LISTEN_HOST` overrides) | + both |
 
-The scripts do not apply iptables rules (transparent mode, see [Transparent Mode](#transparent-mode-intercept)) or create `squidstats.env` (panel, see [Monitoring](#monitoring-squidstats-optional)).
+The scripts do not apply iptables rules (transparent mode, see [Transparent Mode](#transparent-mode-intercept)) or create `.env` and `squidstats.env` (panel, see [Monitoring](#monitoring-squidstats-optional)).
 
 **Log rotation:** the container rotates `access.log`, `access_custom.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `docker-compose.yaml` (default `00:00`, in the container's `TZ`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
 
@@ -503,10 +505,11 @@ With SSL-Bump, a decrypted HTTPS connection shows a `CONNECT` line followed by `
 
 ### Starting the panel
 
-**1. Create the settings file (once)**
+**1. Create the settings files (once)**
 
 ```bash
-cp squidstats.env.example squidstats.env
+cp .env.template .env                       # SQUIDSTATS_VERSION: the SquidStats release
+cp squidstats.env.example squidstats.env    # the panel's password and keys
 python3 -c 'import secrets; print(secrets.token_hex(32))'   # run twice: one value per key below
 ```
 
@@ -518,7 +521,7 @@ Edit `squidstats.env`:
 | `SECRET_KEY` | One output of the command above |
 | `JWT_SECRET_KEY` | The other output |
 
-`squidstats.env` is ignored by git.
+Both files are ignored by git. Without `.env`, the start stops with `set SQUIDSTATS_VERSION in .env (cp .env.template .env)`.
 
 **2. Start Squid and the panel**
 
@@ -526,7 +529,8 @@ Edit `squidstats.env`:
 docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 ```
 
-- The first start builds the SquidStats image from release `2.6.1` (about 2 minutes); later starts reuse it.
+- The first start builds the SquidStats image of the release in `SQUIDSTATS_VERSION` (about 2 minutes); later starts reuse it.
+- **Another release:** change `SQUIDSTATS_VERSION` in `.env` and start again. That one value names both the release that is built and the image tag (`squidstats:<version>`), so the new release is built automatically. A newer `.env.template` does not change your `.env`; compare them after an update of this repository.
 - The Squid container is recreated as well, so the proxy is down for a few seconds.
 
 **3. Open the panel**
@@ -547,7 +551,7 @@ Give **both files** to every `docker compose` command while the panel runs. With
 | Panel output | `docker logs Squad-Proxy-Stats` |
 | Back to Squid only | `./run-squid.sh` |
 
-To type only `docker compose ...`, put this line in a file named `.env` in the repository directory (Docker Compose reads it):
+To type only `docker compose ...`, enable this line in `.env`:
 
 ```
 COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
@@ -590,11 +594,11 @@ uv run pytest -m "not clients and not squidstats"   # skip the client-image and 
 uv run pytest tests/test_off.py  # one file
 ```
 
-**Isolation:** each run uses its own Compose project and network, temporary cache, logs, CA and domain lists, and publishes no host ports. The tests use `squid.conf.template`, not your local `squid.conf`. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
+**Isolation:** each run uses its own Compose project and network, temporary cache, logs, CA and domain lists, and publishes no host ports. The tests use `squid.conf.template` and `.env.template`, not your local `squid.conf` and `.env`. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
 
 | File | What it checks |
 |---|---|
-| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only; with the intercept override: no published ports and the chosen listen address) and the test override. SquidStats' local files are ignored by git. |
+| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only; with the intercept override: no published ports and the chosen listen address) and the test override. One `SQUIDSTATS_VERSION` names both the built release and the image tag, and the overlay stops without it. The local files (`.env`, `squidstats.env`, `squidstats-data/`) are ignored by git. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
 | `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, and `bump` without a CA, all exit with a clear message. |
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. A request is logged in both `access.log` (standard format) and `access_custom.log` (custom format). `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |

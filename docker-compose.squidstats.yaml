@@ -1,6 +1,7 @@
 # Optional monitoring panel: SquidStats (https://github.com/kaelthasmanu/SquidStats),
 # a third-party web dashboard for Squid's access.log and cache manager.
 # Layer it on top of docker-compose.yaml:
+#   cp .env.template .env                      # SQUIDSTATS_VERSION
 #   cp squidstats.env.example squidstats.env   # then set the passwords and keys
 #   docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
 # Panel: http://127.0.0.1:5000 (user "admin", password FIRST_PASSWORD)
@@ -23,11 +24,11 @@ services:
       - 127.0.0.1:5000:5000
 
   squidstats:
-    # Built from the pinned release; no published image exists. The Dockerfile
+    # Built from the release in SQUIDSTATS_VERSION (.env); no release image is published. The Dockerfile
     # is the release's own, plus the libraries WeasyPrint needs for PDF
     # reports (libpango, libharfbuzz-subset, a font), which it lacks.
     build:
-      context: https://github.com/kaelthasmanu/SquidStats.git#2.6.1
+      context: https://github.com/kaelthasmanu/SquidStats.git#${SQUIDSTATS_VERSION:?set SQUIDSTATS_VERSION in .env (cp .env.template .env)}
       dockerfile_inline: |
         FROM python:3.14-slim-trixie
         WORKDIR /app
@@ -40,7 +41,9 @@ services:
         COPY . .
         EXPOSE 5000
         CMD ["python", "app.py"]
-    image: squidstats:2.6.1
+    # Tagged with the same version: after a version change the tag is missing,
+    # so the next start builds the new release.
+    image: squidstats:${SQUIDSTATS_VERSION:?set SQUIDSTATS_VERSION in .env (cp .env.template .env)}
     container_name: Squad-Proxy-Stats
     network_mode: service:squid-container
     depends_on:

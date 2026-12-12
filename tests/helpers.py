@@ -26,6 +26,10 @@ URL_HTTP = "http://deb.debian.org/debian/README"
 URL_HTTPS = "https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"
 URL_BAD_CERT = "https://expired.badssl.com/"
 SQUID_CA_CN = "Squid Proxy Local CA"
+# The SquidStats release in .env.template (tests do not read the local .env).
+SQUIDSTATS_VERSION = re.search(
+    r"^SQUIDSTATS_VERSION=(\S+)$", (REPO_DIR / ".env.template").read_text(), re.MULTILINE
+).group(1)
 
 # Bash functions available to every client script.
 CLIENT_PRELUDE = r"""
@@ -75,7 +79,8 @@ class Squid:
     def compose(self, *args: str) -> subprocess.CompletedProcess[str]:
         return run(
             [
-                "docker", "compose", "-p", self.project,
+                # --env-file: not the local .env, so its settings do not change the tests.
+                "docker", "compose", "-p", self.project, "--env-file", os.devnull,
                 "-f", str(REPO_DIR / "docker-compose.yaml"),
                 "-f", str(TESTS_DIR / "compose.test.yaml"),
                 *args,

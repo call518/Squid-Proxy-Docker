@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from helpers import REPO_DIR, TESTS_DIR, Squid, client, run
+from helpers import REPO_DIR, SQUIDSTATS_VERSION, TESTS_DIR, Squid, client, run
 
 pytestmark = pytest.mark.squidstats
 
@@ -28,7 +28,8 @@ FILES = [
 
 def compose(squid: Squid, *args: str) -> subprocess.CompletedProcess[str]:
     files = [arg for path in FILES for arg in ("-f", str(path))]
-    return run(["docker", "compose", "-p", squid.project, *files, *args], env={**os.environ, **squid.env})
+    env = {**os.environ, "SQUIDSTATS_VERSION": SQUIDSTATS_VERSION, **squid.env}
+    return run(["docker", "compose", "-p", squid.project, "--env-file", os.devnull, *files, *args], env=env)
 
 
 @pytest.fixture(scope="module")

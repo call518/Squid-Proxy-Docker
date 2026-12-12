@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from helpers import REPO_DIR, TESTS_DIR, Squid, run
+from helpers import REPO_DIR, SQUIDSTATS_VERSION, TESTS_DIR, Squid, run
 
 
 RUN_SCRIPTS = {
@@ -91,10 +91,14 @@ def test_squidstats_overlay_valid(tmp_path) -> None:
             "-f", str(REPO_DIR / "docker-compose.yaml"),
             "-f", str(REPO_DIR / "docker-compose.squidstats.yaml"),
             "config",
-        ]
+        ],
+        env={**os.environ, "SQUIDSTATS_VERSION": SQUIDSTATS_VERSION},
     )  # fmt: skip
     assert result.returncode == 0, result.stderr
     assert "network_mode: service:squid-container" in result.stdout
+    # One setting names both the release that is built and the image tag.
+    assert f"SquidStats.git#{SQUIDSTATS_VERSION}" in result.stdout, result.stdout
+    assert f"image: squidstats:{SQUIDSTATS_VERSION}" in result.stdout, result.stdout
     # The panel port only on localhost; the cache manager is not published.
     assert "host_ip: 127.0.0.1" in result.stdout and "published: \"5000\"" in result.stdout, result.stdout
 
@@ -111,7 +115,7 @@ def test_squidstats_overlay_with_intercept(tmp_path) -> None:
             "-f", str(REPO_DIR / "docker-compose.intercept.yaml"),
             "config",
         ],
-        env={**os.environ, "SQUIDSTATS_LISTEN_HOST": "127.0.0.1"},
+        env={**os.environ, "SQUIDSTATS_VERSION": SQUIDSTATS_VERSION, "SQUIDSTATS_LISTEN_HOST": "127.0.0.1"},
     )  # fmt: skip
     assert result.returncode == 0, result.stderr
     assert "network_mode: host" in result.stdout
@@ -120,10 +124,29 @@ def test_squidstats_overlay_with_intercept(tmp_path) -> None:
     assert "LISTEN_HOST: 127.0.0.1" in result.stdout
 
 
-def test_squidstats_local_files_ignored_by_git() -> None:
-    ignored = run(["git", "-C", str(REPO_DIR), "check-ignore", "squidstats.env", "squidstats-data/squidstats.db"])
-    assert ignored.returncode == 0, ignored.stdout + ignored.stderr
-    assert run(["git", "-C", str(REPO_DIR), "check-ignore", "squidstats.env.example"]).returncode == 1
+def test_squidstats_overlay_stops_without_version(tmp_path) -> None:
+    # No .env (and no SQUIDSTATS_VERSION): stop with a hint instead of guessing.
+    (tmp_path / "squidstats.env").write_text("FIRST_PASSWORD=x\n")
+    env = {k: v for k, v in os.environ.items() if k != "SQUIDSTATS_VERSION"}
+    result = run(
+        [
+            "docker", "compose", "--project-directory", str(tmp_path),
+            "-f", str(REPO_DIR / "docker-compose.yaml"),
+            "-f", str(REPO_DIR / "docker-compose.squidstats.yaml"),
+            "config", "-q",
+        ],
+        env=env,
+    )  # fmt: skip
+    assert result.returncode != 0
+    assert "set SQUIDSTATS_VERSION in .env (cp .env.template .env)" in result.stderr, result.stderr
+
+
+def test_local_files_ignored_by_git() -> None:
+    local = [".env", "squidstats.env", "squidstats-data/squidstats.db"]
+    ignored = run(["git", "-C", str(REPO_DIR), "check-ignore", *local])
+    assert ignored.stdout.split() == local, ignored.stdout + ignored.stderr
+    for template in (".env.template", "squidstats.env.example"):
+        assert run(["git", "-C", str(REPO_DIR), "check-ignore", template]).returncode == 1, template
 
 
 def test_test_override_valid(squid: Squid) -> None:

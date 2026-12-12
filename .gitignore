@@ -10,6 +10,9 @@ certs/*
 # Local Squid configuration, copied from squid.conf.template
 /squid.conf
 
+# Local Docker Compose settings, copied from .env.template
+/.env
+
 # SquidStats (docker-compose.squidstats.yaml): local settings with secrets, database
 /squidstats.env
 /squidstats-data/
