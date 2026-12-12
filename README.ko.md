@@ -78,7 +78,7 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 | `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
 | `certs/` | SSL-Bump: CA 인증서와 키 (git 제외) |
 | `data/` | 디스크 캐시 (git 제외) |
-| `logs/` | `access.log`, `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
+| `logs/` | `access.log`(표준 형식), `access_custom.log`(사용자 정의 형식), `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
@@ -366,7 +366,7 @@ URL=https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js
 for i in 1 2; do
   curl -s -o /dev/null -w "%{http_code}\n" --cacert certs/squid-ca.crt -x http://127.0.0.1:13128 "$URL"
 done
-tail -n 4 logs/access.log
+tail -n 4 logs/access_custom.log
 ```
 
 첫 번째 `GET https://...` 줄은 `TCP_MISS`로, 두 번째 줄은 `TCP_MEM_HIT` 또는 `TCP_HIT`로 끝납니다. HTTPS 응답이 캐시에서 제공되었다는 뜻입니다.
@@ -455,13 +455,22 @@ docker compose restart
 | `squid.conf`, `modes/*.conf` 또는 도메인 목록 다시 읽기 | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
 | 재시작 (`entrypoint.sh`도 다시 실행) | `docker compose restart` |
 | 컨테이너 출력 | `docker logs Squad-Proxy` |
-| 접근 / 캐시 로그 | `logs/access.log`, `logs/cache.log` |
+| 접근 / 캐시 로그 | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
 | 이미지 빌드 | `./build-squid-docker-image.sh` (Docker Hub push 전에 확인을 묻습니다) |
 | 로그 즉시 회전 | `docker exec Squad-Proxy squid-openssl -k rotate` |
 
-**로그 회전:** 컨테이너가 `docker-compose.yaml`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너의 `TZ` 기준)에 하루 한 번 `access.log`와 `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
+**로그 회전:** 컨테이너가 `docker-compose.yaml`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너의 `TZ` 기준)에 하루 한 번 `access.log`, `access_custom.log`, `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
 
-**`access.log` 읽는 법:** 마지막 필드는 `<캐시 결과>:<가져온 방법>`입니다.
+**접근 로그:** `squid.conf`에 `access_log` 줄이 두 개 있어 모든 요청이 두 파일에 함께 기록됩니다.
+
+| 파일 | 형식 | 필드 |
+|---|---|---|
+| `access.log` | Squid 표준 native 형식(내장 `logformat squid`). 이 형식을 요구하는 도구용 | `시각 경과-ms 클라이언트 <캐시 결과>/<HTTP 상태> 바이트 메서드 URL 사용자 <가져온 방법>/<피어> 콘텐츠-타입` |
+| `access_custom.log` | `squid.conf`의 `custom_logformat` | `로컬-시각 클라이언트 - 사용자 [메서드 URL HTTP/버전] 상태 바이트 "Referer" "User-Agent" <캐시 결과>:<가져온 방법>` |
+
+하나만 남기려면 다른 `access_log` 줄을 지우고 `docker exec Squad-Proxy squid-openssl -k reconfigure`를 실행하세요.
+
+**캐시 결과 읽는 법:** `access.log`에서는 네 번째 필드(`/` 앞), `access_custom.log`에서는 마지막 필드(`:` 앞)입니다.
 
 | 값 | 의미 |
 |---|---|
@@ -494,7 +503,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), 테스트 override의 유효성 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
 | `test_errors.py` | 잘못된 `SSL_BUMP_MODE`나 `LOG_ROTATE_AT`, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
-| `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
+| `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. 요청이 `access.log`(표준 형식)와 `access_custom.log`(사용자 정의 형식)에 함께 기록됨. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
 | `test_splice.py` | bump 목록만 복호화 |
 | `test_ports.py` | 8443 포트는 기본 거부, `squid.conf.template` 샘플 주석 해제 시 허용 |
@@ -548,10 +557,10 @@ git push origin main 1.1.0
 ## 보안 주의 사항
 
 - 사설망과 localhost 클라이언트만 프록시를 쓸 수 있습니다(`localnet` ACL). 13128 포트를 인터넷에 노출하지 마세요.
-- `access.log`에는 클라이언트가 요청한 URL이 기록됩니다. 호스트와 `logs/` 접근을 제한하세요.
+- `access.log`와 `access_custom.log`에는 클라이언트가 요청한 URL이 기록됩니다. 호스트와 `logs/` 접근을 제한하세요.
 - **SSL-Bump 사용 시:**
   - **`certs/squid-ca.key`를 보호하세요.** 이 키를 가진 사람은 이 CA를 신뢰하는 모든 클라이언트에 대해 어떤 HTTPS 사이트든 위장할 수 있습니다. 권한 `600`으로 생성되고 git에서 제외됩니다. 클라이언트에는 절대 복사하지 마세요.
-  - **복호화된 트래픽은 프록시 안에서 평문입니다.** 비밀번호와 쿠키도 포함되며, 쿼리 문자열까지 포함한 전체 HTTPS URL이 `access.log`에 기록됩니다.
+  - **복호화된 트래픽은 프록시 안에서 평문입니다.** 비밀번호와 쿠키도 포함되며, 쿼리 문자열까지 포함한 전체 HTTPS URL이 `access.log`와 `access_custom.log`에 기록됩니다.
   - 민감한 사이트(은행, 의료, 개인 메일)는 `ssl-splice-domains.list`에 넣거나, 특정 사이트만 캐시하면 된다면 `SSL_BUMP_MODE=splice`를 쓰세요.
   - 원 서버 인증서는 검증됩니다. `sslproxy_cert_error allow all`처럼 검증을 끄는 설정은 넣지 마세요.
 

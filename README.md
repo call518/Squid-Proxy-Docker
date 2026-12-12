@@ -78,7 +78,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
 | `certs/` | SSL-Bump: CA certificate and key. Ignored by git. |
 | `data/` | Disk cache. Ignored by git. |
-| `logs/` | `access.log` and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
+| `logs/` | `access.log` (standard format), `access_custom.log` (custom format) and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
@@ -364,7 +364,7 @@ URL=https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js
 for i in 1 2; do
   curl -s -o /dev/null -w "%{http_code}\n" --cacert certs/squid-ca.crt -x http://127.0.0.1:13128 "$URL"
 done
-tail -n 4 logs/access.log
+tail -n 4 logs/access_custom.log
 ```
 
 The first `GET https://...` line ends with `TCP_MISS`, and the second with `TCP_MEM_HIT` or `TCP_HIT`. That means the HTTPS response was served from the cache.
@@ -453,13 +453,22 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | Reload `squid.conf`, `modes/*.conf` or the domain lists | `docker exec Squad-Proxy squid-openssl -k reconfigure` |
 | Restart (also re-runs `entrypoint.sh`) | `docker compose restart` |
 | Container output | `docker logs Squad-Proxy` |
-| Access / cache logs | `logs/access.log`, `logs/cache.log` |
+| Access / cache logs | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
 | Build the image | `./build-squid-docker-image.sh` (it asks before pushing to Docker Hub) |
 | Rotate the logs now | `docker exec Squad-Proxy squid-openssl -k rotate` |
 
-**Log rotation:** the container rotates `access.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `docker-compose.yaml` (default `00:00`, in the container's `TZ`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
+**Log rotation:** the container rotates `access.log`, `access_custom.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `docker-compose.yaml` (default `00:00`, in the container's `TZ`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
 
-**Reading `access.log`:** the last field is `<cache result>:<how it was fetched>`.
+**Access logs:** `squid.conf` has two `access_log` lines, so every request is written to both files:
+
+| File | Format | Fields |
+|---|---|---|
+| `access.log` | Squid's standard native format (built-in `logformat squid`), for tools that expect it | `time elapsed-ms client <cache result>/<HTTP status> bytes method URL user <how it was fetched>/<peer> content-type` |
+| `access_custom.log` | `custom_logformat` in `squid.conf` | `local-time client - user [method URL HTTP/version] status bytes "Referer" "User-Agent" <cache result>:<how it was fetched>` |
+
+To keep only one of them, remove the other `access_log` line and run `docker exec Squad-Proxy squid-openssl -k reconfigure`.
+
+**Reading the cache result:** in `access.log` it is the fourth field (before `/`), in `access_custom.log` the last field (before `:`).
 
 | Value | Meaning |
 |---|---|
@@ -492,7 +501,7 @@ uv run pytest tests/test_off.py  # one file
 | `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports) and the test override. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
 | `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, and `bump` without a CA, all exit with a clear message. |
-| `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
+| `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. A request is logged in both `access.log` (standard format) and `access_custom.log` (custom format). `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
 | `test_splice.py` | Only the bump list is decrypted. |
 | `test_ports.py` | Port 8443 is denied by default and allowed once the `squid.conf.template` sample is uncommented. |
@@ -546,10 +555,10 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 ## Security Notes
 
 - Only private-network and localhost clients may use the proxy (the `localnet` ACL). Do not expose port 13128 to the Internet.
-- `access.log` records the URLs that clients request. Restrict access to the host and to `logs/`.
+- `access.log` and `access_custom.log` record the URLs that clients request. Restrict access to the host and to `logs/`.
 - **With SSL-Bump:**
   - **Protect `certs/squid-ca.key`.** Anyone who holds it can impersonate any HTTPS site to every client that trusts your CA. It is created with mode `600` and is ignored by git. Never copy it to clients.
-  - **Decrypted traffic is plaintext inside the proxy.** That includes passwords and cookies, and the full HTTPS URLs, including query strings, appear in `access.log`.
+  - **Decrypted traffic is plaintext inside the proxy.** That includes passwords and cookies, and the full HTTPS URLs, including query strings, appear in `access.log` and `access_custom.log`.
   - Keep sensitive sites (banking, health, personal mail) in `ssl-splice-domains.list`, or use `SSL_BUMP_MODE=splice` if only specific sites need caching.
   - Origin certificates are verified. Do not add `sslproxy_cert_error allow all` or similar settings that disable verification.
 

@@ -1,7 +1,8 @@
 """Log rotation: LOG_ROTATE_AT (entrypoint.sh) and logfile_rotate (squid.conf).
 
-Requests are tagged with a unique User-Agent (logged by custom_logformat), so
-each test finds its own entries in the shared test log directory.
+Requests are tagged with a unique User-Agent (logged by custom_logformat in
+access_custom.log), so each test finds its own entries in the shared test log
+directory.
 """
 
 from __future__ import annotations
@@ -14,7 +15,8 @@ from zoneinfo import ZoneInfo
 
 from helpers import SERVICE, Squid, client
 
-LOG = "/var/log/squid/access.log"
+LOG = "/var/log/squid/access_custom.log"
+STANDARD_LOG = "/var/log/squid/access.log"
 
 
 def tagged_request(squid: Squid) -> str:
@@ -47,16 +49,17 @@ def test_manual_rotate_with_schedule_off(squid: Squid) -> None:
     squid.start("off", log_rotate_at="off")
     assert "Log rotation: off" in squid.logs()
     old = tagged_request(squid)
-    wait_for(lambda: old in read(squid, LOG), 10, "request in access.log")
+    wait_for(lambda: old in read(squid, LOG), 10, "request in access_custom.log")
 
     # Squid runs with -N (foreground); -k rotate must still find it.
     result = squid.exec("squid-openssl", "-k", "rotate")
     assert result.returncode == 0, result.stderr
-    wait_for(lambda: old in read(squid, f"{LOG}.0"), 10, "access.log.0")
+    wait_for(lambda: old in read(squid, f"{LOG}.0"), 10, "access_custom.log.0")
+    assert squid.exec("test", "-s", f"{STANDARD_LOG}.0").returncode == 0
     assert squid.exec("test", "-s", "/var/log/squid/cache.log.0").returncode == 0
 
     new = tagged_request(squid)
-    wait_for(lambda: new in read(squid, LOG), 10, "request in the new access.log")
+    wait_for(lambda: new in read(squid, LOG), 10, "request in the new access_custom.log")
     assert old not in read(squid, LOG)
     assert new not in read(squid, f"{LOG}.0")
 
@@ -70,7 +73,7 @@ def test_daily_rotation_at_configured_time(squid: Squid) -> None:
     assert f"Log rotation: daily at {hhmm}" in squid.logs()
 
     old = tagged_request(squid)
-    wait_for(lambda: old in read(squid, LOG), 10, "request in access.log")
+    wait_for(lambda: old in read(squid, LOG), 10, "request in access_custom.log")
     assert "Rotating logs" not in squid.logs()  # not before the configured time
 
     wait_for(
@@ -84,6 +87,6 @@ def test_daily_rotation_at_configured_time(squid: Squid) -> None:
     assert "WARNING: squid -k rotate failed" not in logs
 
     new = tagged_request(squid)
-    wait_for(lambda: new in read(squid, LOG), 10, "request in the new access.log")
+    wait_for(lambda: new in read(squid, LOG), 10, "request in the new access_custom.log")
     time.sleep(5)
     assert squid.logs().count("Rotating logs") == 1  # next run is tomorrow

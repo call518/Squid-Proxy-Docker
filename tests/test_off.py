@@ -26,6 +26,23 @@ def test_http_is_cached(off: Squid) -> None:
     assert "HIT" in results[1]
 
 
+def test_request_logged_in_standard_and_custom_format(off: Squid) -> None:
+    standard_mark = len(off.access_log("access.log"))
+    custom_mark = off.log_mark()
+    out = client("curl_code -x $PROXY -A dual-log-check $URL_HTTP", network=off.network)
+    assert out.strip() == "200 rc=0", out
+    # access.log, native "squid" format:
+    #   time elapsed client result/status bytes method URL user hierarchy/peer type
+    standard = [line for line in off.access_log("access.log")[standard_mark:] if f" GET {URL_HTTP} " in line]
+    assert len(standard) == 1, standard
+    assert standard[0].split()[3].endswith("/200"), standard[0]
+    assert "dual-log-check" not in standard[0]  # User-Agent is not in the native format
+    # access_custom.log, custom_logformat: ends with the User-Agent and result:hierarchy
+    custom = [line for line in off.log_since(custom_mark) if f"GET {URL_HTTP} " in line]
+    assert len(custom) == 1, custom
+    assert '"dual-log-check"' in custom[0], custom[0]
+
+
 def test_https_passes_through_with_real_certificate(off: Squid) -> None:
     mark = off.log_mark()
     out = lines(client("curl_code -x $PROXY $URL_HTTPS; curl_issuer -x $PROXY $URL_HTTPS", network=off.network))

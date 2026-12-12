@@ -58,7 +58,7 @@ def lines(text: str) -> list[str]:
 
 
 def results_for(log_lines: list[str], text: str) -> list[str]:
-    """Cache result field (last column) of access.log lines containing text."""
+    """Cache result field (last column) of access_custom.log lines containing text."""
     return [line.split()[-1] for line in log_lines if text in line]
 
 
@@ -166,10 +166,11 @@ class Squid:
             raise RuntimeError(f"squid -k reconfigure failed:\n{result.stderr}")
         time.sleep(2)
 
-    def access_log(self) -> list[str]:
-        """Current access.log lines (written by a daemon helper with a short delay)."""
+    def access_log(self, name: str = "access_custom.log") -> list[str]:
+        """Current lines of a log in /var/log/squid (written by a daemon helper with a
+        short delay). Default: access_custom.log (custom_logformat)."""
         time.sleep(1.5)
-        return lines(self.exec("cat", "/var/log/squid/access.log").stdout)
+        return lines(self.exec("cat", f"/var/log/squid/{name}").stdout)
 
     def log_mark(self) -> int:
         return len(self.access_log())
