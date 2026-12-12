@@ -73,6 +73,13 @@ esac
 mkdir -p /var/spool/squid /var/log/squid /run/squid
 chown -R proxy:proxy /var/spool/squid /var/log/squid /run/squid "${STATE_DIR}"
 
+# A restart of this container (Windows reboot, Docker Desktop restart, docker
+# restart) reuses its filesystem. If Squid was killed without a clean
+# shutdown, its PID file is still there with PID 1, which is now this shell,
+# and Squid would refuse to start ("already running"). No Squid runs yet at
+# this point, so the file is stale.
+rm -f /run/squid.pid
+
 /usr/sbin/squid-openssl -N -z
 
 # Daily log rotation. Runs in the background and keeps running after the exec

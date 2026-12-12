@@ -501,6 +501,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 13129/13130 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
 | `test_policy_route.py` | `iptables-policy-route.example.sh`: 게이트웨이 컨테이너 뒤의 프록시 설정 없는 클라이언트가 별도 Squid 컨테이너를 거침. Squid가 클라이언트 LAN에 있는 경우(`off`, `bump`)와 별도 네트워크에 있는 경우(`off`). Squid가 클라이언트 자신의 주소를 보고 `ORIGINAL_DST`를 기록하며 캐시함. 규칙 순서, `BYPASS_DST` 기본값과 `none`, 다시 실행하면 규칙을 바꾸는지, `status`(`ip_forward`가 꺼진 경우 포함)와 `remove`, 잘못된 값이면 규칙을 추가하기 전에 멈추는지도 확인 |
 | `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
+| `test_restart.py` | Squid가 정상 종료 없이 강제 종료된 뒤(Windows 재부팅, Docker Desktop 재시작과 같은 상황) 같은 컨테이너가 다시 기동해 요청을 처리함. 남아 있는 PID 파일 때문에 멈추지 않음 |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
 | `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
 
