@@ -10,6 +10,10 @@ certs/*
 # Local Squid configuration, copied from squid.conf.template
 /squid.conf
 
+# SquidStats (docker-compose.squidstats.yaml): local settings with secrets, database
+/squidstats.env
+/squidstats-data/
+
 # Python
 __pycache__/
 *.py[cod]

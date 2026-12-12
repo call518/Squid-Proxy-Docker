@@ -1,0 +1,14 @@
+# Test override for docker-compose.squidstats.yaml (tests/test_squidstats.py).
+# Layered after tests/compose.test.yaml: no fixed container name, temporary
+# logs, configuration, settings and database. The SQT_* variables are set by
+# Squid.configure() and the test.
+services:
+  squidstats:
+    container_name: !reset null
+    restart: "no"
+    env_file: !override
+      - ${SQT_SQUIDSTATS_ENV}
+    volumes:
+      - ${SQT_TMP}/logs:/var/log/squid:ro
+      - ${SQT_SQUID_CONF}:/etc/squid/squid.conf:ro
+      - ${SQT_SQUIDSTATS_DATA}:/opt/SquidStats

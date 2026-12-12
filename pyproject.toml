@@ -16,4 +16,5 @@ python_files = ["test_*.py"]
 addopts = "-ra"
 markers = [
     "clients: CA trust checks in third-party client images (pulls about 1.5 GB of images)",
+    "squidstats: optional SquidStats panel (first run builds its image from GitHub, about 2 minutes)",
 ]

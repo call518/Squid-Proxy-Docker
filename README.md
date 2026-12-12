@@ -20,6 +20,7 @@ A self-hosted caching proxy built on Squid 7 (`squid-openssl`), packaged for Doc
 - [Sites on Non-Standard Ports](#sites-on-non-standard-ports)
 - [Advanced: HTTPS Caching (SSL-Bump)](#advanced-https-caching-ssl-bump)
 - [Operations](#operations)
+- [Monitoring (SquidStats, optional)](#monitoring-squidstats-optional)
 - [Tests](#tests)
 - [Releases and CHANGELOG](#releases-and-changelog)
 - [Troubleshooting](#troubleshooting)
@@ -66,6 +67,8 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 |---|---|
 | `docker-compose.yaml` | Main service definition. Uses explicit proxy mode with port `13128:13128`, and sets `SSL_BUMP_MODE`. |
 | `docker-compose.intercept.yaml` | Override that turns on transparent mode by switching the container to host networking. |
+| `docker-compose.squidstats.yaml`, `squidstats.env.example` | Optional SquidStats monitoring panel and its settings template. See [Monitoring](#monitoring-squidstats-optional). |
+| `squidstats.env`, `squidstats-data/` | SquidStats: your settings (with passwords and keys) and its database. Ignored by git. |
 | `squid.conf.template` | Template for `squid.conf`. Copy it once; see [Quick Start](#quick-start-basic-mode). |
 | `squid.conf` | Your Squid configuration, copied from the template: ACLs, cache, logs. It includes the mode-specific file. Ignored by git, so local edits stay local. |
 | `modes/off.conf` | Ports and rules for `SSL_BUMP_MODE=off`. |
@@ -481,6 +484,41 @@ To keep only one of them, remove the other `access_log` line and run `docker exe
 
 With SSL-Bump, a decrypted HTTPS connection shows a `CONNECT` line followed by `GET https://...` lines.
 
+## Monitoring (SquidStats, optional)
+
+[SquidStats](https://github.com/kaelthasmanu/SquidStats) is a third-party web panel (MIT license) that reads Squid's `access.log` and cache manager: per-user traffic, active connections and cache statistics. `docker-compose.squidstats.yaml` adds it next to Squid. It is built from release `2.6.1` on the first start (about 2 minutes), because no published image exists. The build uses the release's own Dockerfile plus the libraries that PDF reports need, which the release image lacks.
+
+**Setup (once):**
+
+```bash
+cp squidstats.env.example squidstats.env
+# Set FIRST_PASSWORD (the "admin" user's initial password) and two random keys:
+python3 -c 'import secrets; print(secrets.token_hex(32))'   # once for SECRET_KEY, once for JWT_SECRET_KEY
+docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
+```
+
+Open `http://127.0.0.1:5000` on the Docker host and log in as `admin`. Change the password after the first login.
+
+**Always give both files** (`up`, `down`, `restart`). The SquidStats container joins the Squid container's network, so a `docker compose up -d` without the second file recreates Squid without the panel's port. To avoid typing them, add this line to a `.env` file in the repository directory (read by Docker Compose):
+
+```
+COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
+```
+
+**How it connects:** SquidStats shares the Squid container's network, so it reaches the cache manager as `127.0.0.1:13128`, which `squid.conf` already allows (`http_access allow localhost manager`). The cache manager stays closed to everyone else. It reads `logs/access.log` (standard format) read-only, and keeps its database in `squidstats-data/`.
+
+**Limits of this setup:**
+- **Monitoring only.** `squid.conf` is mounted read-only, so the panel's Squid configuration pages (ACLs, quotas, delay pools, blocking or throttling users, reload) do not work.
+- **Transparent mode:** SquidStats shares Squid's network there too, which is then the host's network, so it works the same way. Port publishing does not apply on the host network, so set where the panel listens with `SQUIDSTATS_LISTEN_HOST` (default `0.0.0.0`, all of the host's interfaces), and give the intercept override last:
+
+  ```bash
+  SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
+    -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
+  ```
+
+  The tests cover the listen address and this file combination, but not a real host-network start (it would use the host's ports).
+- The panel's port is published on `127.0.0.1` only. Before opening it to other machines (`5000:5000` in `docker-compose.squidstats.yaml`), set a strong password; the panel is a third-party application whose access control this repository does not test.
+
 ## Tests
 
 Integration tests in `tests/` start the real `docker-compose.yaml` service in each mode and send real client requests from containers.
@@ -489,8 +527,8 @@ Integration tests in `tests/` start the real `docker-compose.yaml` service in ea
 
 ```bash
 uv sync                          # once: creates .venv with pytest
-uv run pytest                    # all tests (about 6 minutes; the first run also pulls about 1.5 GB of images)
-uv run pytest -m "not clients"   # skip the client-image checks (no extra image pulls; about 4-5 minutes)
+uv run pytest                    # all tests (about 6 minutes; the first run also pulls about 1.5 GB of images and builds the SquidStats image, about 2 minutes)
+uv run pytest -m "not clients and not squidstats"   # skip the client-image and SquidStats checks (no extra image pulls or builds; about 4-5 minutes)
 uv run pytest tests/test_off.py  # one file
 ```
 
@@ -498,7 +536,7 @@ uv run pytest tests/test_off.py  # one file
 
 | File | What it checks |
 |---|---|
-| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports) and the test override. |
+| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only; with the intercept override: no published ports and the chosen listen address) and the test override. SquidStats' local files are ignored by git. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
 | `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, and `bump` without a CA, all exit with a clear message. |
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. A request is logged in both `access.log` (standard format) and `access_custom.log` (custom format). `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
@@ -510,6 +548,7 @@ uv run pytest tests/test_off.py  # one file
 | `test_logrotate.py` | `squid-openssl -k rotate` works while Squid runs in the foreground, and the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes). |
 | `test_restart.py` | After Squid is killed without a clean shutdown (as on a Windows reboot or a Docker Desktop restart), the same container starts again and serves requests: the leftover PID file does not stop it. |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
+| `test_squidstats.py` (marker `squidstats`) | The SquidStats overlay with the real Squid service: the panel answers, reads the cache manager without being denied and logs no errors, PDF reports can be rendered, `SQUIDSTATS_LISTEN_HOST=127.0.0.1` keeps the panel to the shared network namespace, and the cache manager stays closed to other clients. The first run builds the image from GitHub (about 2 minutes). |
 | `test_changelog.py` | `scripts/generate_changelog.py` against a faked Git history (no Docker needed). |
 
 Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host. The policy-routing tests use containers on Docker networks, not separate machines or VMs.

@@ -20,6 +20,7 @@ Squid 7(`squid-openssl`) 기반의 자체 호스팅 캐시 프록시이며, Dock
 - [비표준 포트를 쓰는 사이트](#비표준-포트를-쓰는-사이트)
 - [고급: HTTPS 캐시 (SSL-Bump)](#고급-https-캐시-ssl-bump)
 - [운영](#운영)
+- [모니터링 (SquidStats, 선택)](#모니터링-squidstats-선택)
 - [테스트](#테스트)
 - [릴리스와 CHANGELOG](#릴리스와-changelog)
 - [문제 해결](#문제-해결)
@@ -66,6 +67,8 @@ HTTPS 처리 방식은 `docker-compose.yaml`의 `SSL_BUMP_MODE`로 정합니다.
 |---|---|
 | `docker-compose.yaml` | 기본 서비스 정의입니다. 명시적 프록시 방식이며 포트는 `13128:13128`이고, `SSL_BUMP_MODE`를 설정합니다. |
 | `docker-compose.intercept.yaml` | 투명 방식을 켜는 override 파일입니다. 컨테이너를 host 네트워크로 전환합니다. |
+| `docker-compose.squidstats.yaml`, `squidstats.env.example` | 선택 사항인 SquidStats 모니터링 패널과 그 설정 템플릿입니다. [모니터링](#모니터링-squidstats-선택) 참고 |
+| `squidstats.env`, `squidstats-data/` | SquidStats: 내 설정(비밀번호, 키 포함)과 DB입니다. git에서 제외됩니다. |
 | `squid.conf.template` | `squid.conf`의 템플릿입니다. 한 번 복사해서 씁니다. [빠른 시작](#빠른-시작-기본-모드) 참고 |
 | `squid.conf` | 템플릿에서 복사한 실제 Squid 설정(ACL, 캐시, 로그)입니다. 모드별 파일을 include합니다. git에서 제외되므로 로컬 수정이 커밋되지 않습니다. |
 | `modes/off.conf` | `SSL_BUMP_MODE=off`용 포트와 규칙 |
@@ -483,6 +486,41 @@ docker compose restart
 
 SSL-Bump에서 복호화된 HTTPS 연결은 `CONNECT` 줄 다음에 `GET https://...` 줄들이 기록됩니다.
 
+## 모니터링 (SquidStats, 선택)
+
+[SquidStats](https://github.com/kaelthasmanu/SquidStats)는 Squid의 `access.log`와 캐시 관리자(cache manager)를 읽는 외부 웹 패널(MIT 라이선스)입니다. 사용자별 트래픽, 현재 연결, 캐시 통계를 보여 줍니다. `docker-compose.squidstats.yaml`이 Squid 옆에 이 패널을 추가합니다. 배포된 이미지가 없어서 처음 띄울 때 `2.6.1` 릴리스를 소스에서 빌드합니다(약 2분). 빌드에는 릴리스 자체의 Dockerfile에, 릴리스 이미지에 빠져 있는 PDF 보고서용 라이브러리를 더해 씁니다.
+
+**설정 (최초 1회):**
+
+```bash
+cp squidstats.env.example squidstats.env
+# FIRST_PASSWORD("admin" 사용자의 초기 비밀번호)와 무작위 키 두 개를 지정:
+python3 -c 'import secrets; print(secrets.token_hex(32))'   # SECRET_KEY용, JWT_SECRET_KEY용으로 한 번씩
+docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
+```
+
+Docker 호스트에서 `http://127.0.0.1:5000`을 열고 `admin`으로 로그인합니다. 첫 로그인 뒤 비밀번호를 바꾸세요.
+
+**두 파일을 항상 함께 지정하세요**(`up`, `down`, `restart`). SquidStats 컨테이너는 Squid 컨테이너의 네트워크에 붙어 있어서, 두 번째 파일 없이 `docker compose up -d`를 실행하면 패널 포트가 빠진 채로 Squid가 다시 만들어집니다. 매번 입력하지 않으려면 저장소 디렉터리의 `.env` 파일(Docker Compose가 읽음)에 다음 줄을 넣습니다.
+
+```
+COMPOSE_FILE=docker-compose.yaml:docker-compose.squidstats.yaml
+```
+
+**연결 방식:** SquidStats는 Squid 컨테이너의 네트워크를 함께 쓰므로 캐시 관리자에 `127.0.0.1:13128`로 접속합니다. 이 주소는 `squid.conf`가 이미 허용합니다(`http_access allow localhost manager`). 다른 곳에서는 여전히 캐시 관리자에 접근할 수 없습니다. `logs/access.log`(표준 형식)는 읽기 전용으로 읽고, 자체 DB는 `squidstats-data/`에 둡니다.
+
+**이 구성의 한계:**
+- **모니터링 전용입니다.** `squid.conf`를 읽기 전용으로 붙이므로 패널의 Squid 설정 기능(ACL, 사용량 제한, delay pool, 사용자 차단·속도 제한, reload)은 동작하지 않습니다.
+- **투명 방식:** 이때도 SquidStats는 Squid의 네트워크를 함께 쓰며, 그 네트워크가 호스트 네트워크일 뿐이라 같은 방식으로 동작합니다. host 네트워크에서는 포트 게시가 적용되지 않으므로, 패널이 대기할 주소를 `SQUIDSTATS_LISTEN_HOST`로 지정합니다(기본값 `0.0.0.0`, 호스트의 모든 인터페이스). 투명 방식 override는 마지막에 지정합니다.
+
+  ```bash
+  SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
+    -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
+  ```
+
+  테스트는 대기 주소와 이 파일 조합을 확인하지만, 실제 host 네트워크 기동은 확인하지 않습니다(호스트 포트를 쓰게 되므로).
+- 패널 포트는 `127.0.0.1`에만 게시됩니다. 다른 장비에서 열려면(`docker-compose.squidstats.yaml`의 `5000:5000`) 먼저 강한 비밀번호를 지정하세요. 패널은 외부 애플리케이션이며, 이 저장소는 그 접근 제어를 테스트하지 않습니다.
+
 ## 테스트
 
 `tests/`의 통합 테스트는 실제 `docker-compose.yaml` 서비스를 모드별로 띄우고, 컨테이너에서 실제 클라이언트 요청을 보냅니다.
@@ -491,8 +529,8 @@ SSL-Bump에서 복호화된 HTTPS 연결은 `CONNECT` 줄 다음에 `GET https:/
 
 ```bash
 uv sync                          # 최초 1회: pytest가 들어 있는 .venv 생성
-uv run pytest                    # 전체 테스트 (약 6분, 첫 실행은 이미지 약 1.5GB를 받느라 더 걸림)
-uv run pytest -m "not clients"   # 클라이언트 이미지 검사 제외 (추가 이미지 내려받기 없음, 약 4~5분)
+uv run pytest                    # 전체 테스트 (약 6분, 첫 실행은 이미지 약 1.5GB를 받고 SquidStats 이미지를 빌드하느라(약 2분) 더 걸림)
+uv run pytest -m "not clients and not squidstats"   # 클라이언트 이미지 검사와 SquidStats 검사 제외 (추가 이미지 내려받기·빌드 없음, 약 4~5분)
 uv run pytest tests/test_off.py  # 파일 하나만
 ```
 
@@ -500,7 +538,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 
 | 파일 | 확인하는 내용 |
 |---|---|
-| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), 테스트 override의 유효성 |
+| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 127.0.0.1에만. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. SquidStats 로컬 파일이 git에서 제외되는지 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
 | `test_errors.py` | 잘못된 `SSL_BUMP_MODE`나 `LOG_ROTATE_AT`, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. 요청이 `access.log`(표준 형식)와 `access_custom.log`(사용자 정의 형식)에 함께 기록됨. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
@@ -512,6 +550,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
 | `test_restart.py` | Squid가 정상 종료 없이 강제 종료된 뒤(Windows 재부팅, Docker Desktop 재시작과 같은 상황) 같은 컨테이너가 다시 기동해 요청을 처리함. 남아 있는 PID 파일 때문에 멈추지 않음 |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
+| `test_squidstats.py` (마커 `squidstats`) | 실제 Squid 서비스와 SquidStats overlay: 패널이 응답함, 캐시 관리자를 거부당하지 않고 읽음, 오류 로그가 없음, PDF 보고서를 만들 수 있음, `SQUIDSTATS_LISTEN_HOST=127.0.0.1`이면 공유 네트워크 안에서만 패널에 접속됨, 다른 클라이언트에게는 캐시 관리자가 여전히 닫혀 있음. 첫 실행은 GitHub에서 이미지를 빌드합니다(약 2분). |
 | `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
 
 다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우. 정책 라우팅 테스트는 별도 장비나 VM이 아니라 Docker 네트워크 위의 컨테이너로 합니다.

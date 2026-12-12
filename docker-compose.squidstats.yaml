@@ -1,0 +1,69 @@
+# Optional monitoring panel: SquidStats (https://github.com/kaelthasmanu/SquidStats),
+# a third-party web dashboard for Squid's access.log and cache manager.
+# Layer it on top of docker-compose.yaml:
+#   cp squidstats.env.example squidstats.env   # then set the passwords and keys
+#   docker compose -f docker-compose.yaml -f docker-compose.squidstats.yaml up -d
+# Panel: http://127.0.0.1:5000 (user "admin", password FIRST_PASSWORD)
+# Transparent mode (host network): give the intercept override last, and keep
+# the panel on the host's loopback:
+#   SQUIDSTATS_LISTEN_HOST=127.0.0.1 docker compose -f docker-compose.yaml \
+#     -f docker-compose.squidstats.yaml -f docker-compose.intercept.yaml up -d
+#
+# SquidStats shares the Squid container's network, so it reaches the cache
+# manager as 127.0.0.1:13128, which squid.conf already allows ("localhost
+# manager"); the cache manager stays closed to everyone else. Its port 5000 is
+# therefore published on the Squid service.
+#
+# Monitoring only: squid.conf and the logs are mounted read-only, so the
+# panel's Squid configuration features (ACLs, quotas, delay pools, ...) do not
+# work here.
+services:
+  squid-container:
+    ports:
+      - 127.0.0.1:5000:5000
+
+  squidstats:
+    # Built from the pinned release; no published image exists. The Dockerfile
+    # is the release's own, plus the libraries WeasyPrint needs for PDF
+    # reports (libpango, libharfbuzz-subset, a font), which it lacks.
+    build:
+      context: https://github.com/kaelthasmanu/SquidStats.git#2.6.1
+      dockerfile_inline: |
+        FROM python:3.14-slim-trixie
+        WORKDIR /app
+        COPY requirements.txt ./
+        RUN apt-get update && \
+            apt-get install -y build-essential gcc libmariadb-dev libssl-dev libicapapi-dev python3-dev libpq-dev \
+                libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core && \
+            rm -rf /var/lib/apt/lists/*
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        EXPOSE 5000
+        CMD ["python", "app.py"]
+    image: squidstats:2.6.1
+    container_name: Squad-Proxy-Stats
+    network_mode: service:squid-container
+    depends_on:
+      - squid-container
+    env_file:
+      - squidstats.env
+    environment:
+      - TZ=Asia/Seoul
+      - SQUID_HOST=127.0.0.1
+      - SQUID_PORT=13128
+      - SQUID_LOG=/var/log/squid/access.log
+      - SQUID_CACHE_LOG=/var/log/squid/cache.log
+      - SQUID_CONFIG_PATH=/etc/squid/squid.conf
+      - DATABASE_TYPE=SQLITE
+      - DATABASE_STRING_CONNECTION=/opt/SquidStats/squidstats.db
+      # Address the panel listens on, in the network it shares with Squid.
+      # Bridge mode: 0.0.0.0 (reached through the published 127.0.0.1:5000).
+      # Transparent mode (host network): 127.0.0.1, or a host address to open it there.
+      - LISTEN_HOST=${SQUIDSTATS_LISTEN_HOST:-0.0.0.0}
+      - LISTEN_PORT=5000
+      - FLASK_DEBUG=False
+    volumes:
+      - ./logs:/var/log/squid:ro
+      - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./squidstats-data:/opt/SquidStats
+    restart: always
