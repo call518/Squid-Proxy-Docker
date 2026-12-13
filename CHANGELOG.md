@@ -4,6 +4,15 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.1.5](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.4...1.1.5) - 2026-12-13
+
+- Allow CONNECT to port 80 and splice it in SSL Bump mode (e.g. Mihomo) ([2fc7b45](https://github.com/call518/Squid-Proxy-Docker/commit/2fc7b4580f2f6d8a577146d04d7fb73482e24b82))
+- Add reload-squid-conf.sh ([354910d](https://github.com/call518/Squid-Proxy-Docker/commit/354910de494b2c3627afbe0041684b1f7b5ee4f8))
+- Update squid.conf.template ([d7f8469](https://github.com/call518/Squid-Proxy-Docker/commit/d7f846962126a9de98e76cd49aa78e1f78675f78))
+- Update squid.conf.template ([370a7e5](https://github.com/call518/Squid-Proxy-Docker/commit/370a7e531d541ace4ee6d1256d38ffdcaf21c10a))
+- Add local AGENTS.md ([b6d1490](https://github.com/call518/Squid-Proxy-Docker/commit/b6d149019e8f2b71bfb6b9afe178451322f56ce7))
+- Update squid.conf.template ([1fe16b1](https://github.com/call518/Squid-Proxy-Docker/commit/1fe16b124bc000caa2e2565890887c92c8d6b833))
+
 ## [1.1.4](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.3...1.1.4) - 2026-12-12
 
 - Move the main Compose settings, paths and ports into .env ([47bc859](https://github.com/call518/Squid-Proxy-Docker/commit/47bc859a3c00c91ac3aed2d97a6049b5de125e1c))
