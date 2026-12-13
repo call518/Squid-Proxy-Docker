@@ -1,0 +1,7 @@
+# Build context of Dockerfile (build-squid-docker-image.sh). The image copies
+# no files from the context, so send only the Dockerfile. This keeps the local
+# CA and its CRL database (certs/: squid-ca.key, squid-ca.crt, squid-ca.crl,
+# index.txt, crlnumber, ca.sha256), settings with secrets (.env, squidstats.env), the
+# cache, logs and databases out of the builder.
+*
+!Dockerfile

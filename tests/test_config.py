@@ -23,7 +23,7 @@ RUN_SCRIPTS = {
 
 @pytest.mark.parametrize(
     "script",
-    ["generate-ca.sh", "iptables-intercept.example.sh", "iptables-policy-route.example.sh", *RUN_SCRIPTS],
+    ["generate-ca.sh", "generate-crl.sh", "iptables-intercept.example.sh", "iptables-policy-route.example.sh", *RUN_SCRIPTS],
 )
 def test_bash_syntax(script: str) -> None:
     result = run(["bash", "-n", str(REPO_DIR / script)])
@@ -273,6 +273,12 @@ def test_local_files_ignored_by_git() -> None:
     assert ignored.stdout.split() == local, ignored.stdout + ignored.stderr
     for template in (".env.template", "squidstats.env.example"):
         assert run(["git", "-C", str(REPO_DIR), "check-ignore", template]).returncode == 1, template
+
+
+def test_ca_and_crl_files_ignored_by_git() -> None:
+    local = [f"certs/{name}" for name in ("squid-ca.crt", "squid-ca.key", "squid-ca.crl", "crlnumber", "index.txt", "ca.sha256")]
+    ignored = run(["git", "-C", str(REPO_DIR), "check-ignore", "--no-index", *local])
+    assert ignored.stdout.split() == local, ignored.stdout + ignored.stderr
 
 
 def test_test_override_valid(squid: Squid) -> None:

@@ -4,6 +4,8 @@ data/*
 logs/*
 !logs/.gitkeep
 
+# Local CA (squid-ca.crt, squid-ca.key) and its CRL with the CRL database
+# (squid-ca.crl, index.txt, crlnumber, ca.sha256): generate-ca.sh, generate-crl.sh
 certs/*
 !certs/.gitkeep
 

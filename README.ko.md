@@ -59,8 +59,8 @@ HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설�
 |---|---|
 | 프록시 호스트 | Docker Engine과 Docker Compose v2. Docker 29.10.1, Compose 5.8.1에서 테스트했습니다. 투명 방식 override 파일이 `!reset` 병합 태그를 씁니다. 이전 버전에는 이 태그와 관련된 병합 버그가 있으므로 Compose 2.24.4 이상을 권장합니다. |
 | 프록시 호스트 (투명 방식만) | Linux 호스트, root 권한, `iptables`. 다른 장비의 트래픽까지 가로채려면 이 호스트가 그 장비들의 게이트웨이여야 하고, IP 포워딩이 켜져 있어야 합니다. |
-| 프록시 호스트 (SSL-Bump만) | `bash`, `openssl` (`generate-ca.sh` 실행용) |
-| 각 클라이언트 (SSL-Bump만) | `certs/squid-ca.crt` 신뢰 등록 |
+| 프록시 호스트 (SSL-Bump만) | `bash`, `openssl` (`generate-ca.sh`, `generate-crl.sh` 실행용). 두 스크립트 모두 OpenSSL 1.1.1k로, `generate-crl.sh`는 OpenSSL 3.5.5로도 테스트했습니다. |
+| 각 클라이언트 (SSL-Bump만) | `certs/squid-ca.crt` 신뢰 등록. Windows 클라이언트는 `certs/squid-ca.crl`도 필요합니다. [Windows 클라이언트: CRL](#windows-클라이언트-crl) 참고 |
 
 ## 저장소 파일
 
@@ -81,13 +81,15 @@ HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설�
 | `entrypoint.sh` | 컨테이너 시작 스크립트입니다. `SSL_BUMP_MODE` 값을 확인하고, 모드 파일을 고르고, 인증서를 준비한 뒤 Squid를 실행합니다. |
 | `iptables-intercept.example.sh` | 투명 방식용 NAT 규칙 예시입니다. **자동으로 적용되지 않습니다.** |
 | `iptables-policy-route.example.sh` | 클라이언트의 HTTP/HTTPS를 다른 호스트의 Squid로 라우팅하는 NAT 게이트웨이용 규칙 예시입니다. **자동으로 적용되지 않습니다.** [Squid를 다른 호스트에 둘 때](#squid를-다른-호스트에-둘-때-정책-라우팅) 참고 |
-| `generate-ca.sh` | SSL-Bump: `certs/`에 로컬 CA를 만듭니다. 기존 CA는 덮어쓰지 않습니다. |
+| `generate-ca.sh` | SSL-Bump: `certs/`에 로컬 CA를 만들고, 이어서 `generate-crl.sh`로 CRL을 만듭니다. 기존 CA는 덮어쓰지 않으며, 이전 CA의 CRL 파일이 남아 있으면 새로 시작하지 않습니다. |
+| `generate-crl.sh` | SSL-Bump: 기존 CA를 바꾸지 않고 CA의 CRL(`certs/squid-ca.crl`)을 만들거나 갱신합니다. [Windows 클라이언트: CRL](#windows-클라이언트-crl) 참고 |
 | `ssl-bump-domains.list` | SSL-Bump: **항상 복호화**할 사이트 |
 | `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
-| `certs/` | SSL-Bump: CA 인증서와 키 (git 제외) |
+| `certs/` | SSL-Bump: CA 인증서와 키(`squid-ca.crt`, `squid-ca.key`), CRL(`squid-ca.crl`)과 그 데이터베이스(`index.txt`, `crlnumber`, `ca.sha256`). git에서 제외되고, 이미지 빌드 컨텍스트에도 들어가지 않습니다. |
 | `data/` | 디스크 캐시(`SQUID_DATA_DIR` 기본값) (git 제외) |
 | `logs/` | 로그(`SQUID_LOGS_DIR` 기본값): `access.log`(표준 형식), `access_custom.log`(사용자 정의 형식), `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
+| `.dockerignore` | 이미지 빌드에 `Dockerfile`만 보내므로 `certs/`, `.env` 등 로컬 파일은 빌더에 전달되지 않습니다. 이미지는 빌드 컨텍스트에서 파일을 복사하지 않습니다. |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
 | `domains.list`, `ips.list`, `domains.txt` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
@@ -384,7 +386,7 @@ HTTPS는 처음부터 끝까지 암호화되어 있어서, 일반 프록시는 �
 - **bump**(복호화): Squid가 그 사이트용 인증서를 로컬 CA로 즉석에서 서명해 클라이언트에 보여 줍니다. 그다음 요청 내용을 읽고, 캐시에서 응답하거나 원 서버에서 가져옵니다. **응답을 캐시할 수 있습니다.**
 - **splice**(통과): 기본 모드와 같습니다. **캐시되지 않으며**, 그 사이트에는 클라이언트에 CA가 필요 없습니다.
 
-**로컬 CA**는 `certs/squid-ca.crt`(클라이언트에 배포)와 `certs/squid-ca.key`(비밀)로 이루어집니다. Squid는 이 CA로 사이트별 인증서에 서명합니다.
+**로컬 CA**는 `certs/squid-ca.crt`(클라이언트에 배포)와 `certs/squid-ca.key`(비밀)로 이루어집니다. Squid는 이 CA로 사이트별 인증서에 서명합니다. CA의 CRL인 `certs/squid-ca.crl`(Windows 클라이언트에 배포)은 Squid가 사용하지 않습니다. [Windows 클라이언트: CRL](#windows-클라이언트-crl) 참고.
 
 ### 켜는 방법
 
@@ -394,6 +396,8 @@ HTTPS는 처음부터 끝까지 암호화되어 있어서, 일반 프록시는 �
 ./generate-ca.sh            # 기본 유효기간: 3653일 (10년 이상)
 # ./generate-ca.sh 7305     # 또는 일수를 직접 지정
 ```
+
+`certs/squid-ca.crt`와 `certs/squid-ca.key`를 만든 뒤 `generate-crl.sh`를 실행해 CRL(`certs/squid-ca.crl`, CA 만료 때까지 유효)과 그 데이터베이스(`certs/index.txt`, `certs/crlnumber`, `certs/ca.sha256`)를 추가합니다.
 
 **2. `.env`에서 모드 선택** ([복호화 대상 정하기](#복호화-대상-정하기) 참고):
 
@@ -430,7 +434,7 @@ tail -n 4 logs/access_custom.log
 |---|---|
 | Debian / Ubuntu | `sudo cp squid-ca.crt /usr/local/share/ca-certificates/squid-ca.crt && sudo update-ca-certificates` |
 | RHEL / Rocky / Alma | `sudo cp squid-ca.crt /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust` |
-| Windows (관리자 권한) | `certutil -addstore -f Root squid-ca.crt` |
+| Windows (관리자 권한) | `certutil -addstore -f Root squid-ca.crt`, 이어서 CRL: [Windows 클라이언트: CRL](#windows-클라이언트-crl) 참고 |
 | macOS | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain squid-ca.crt` |
 
 **자체 신뢰 저장소를 쓰는 프로그램**은 따로 등록해야 합니다.
@@ -443,6 +447,68 @@ tail -n 4 logs/access_custom.log
 | pip | `export PIP_CERT=/path/to/bundle.pem` (위와 같은 번들) |
 | Java | `keytool -importcert -cacerts -alias squid-ca -file squid-ca.crt -storepass changeit -noprompt` |
 | curl (일회성) | `curl --cacert squid-ca.crt ...` |
+
+### Windows 클라이언트: CRL
+
+**필요한 이유.** CRL(Certificate Revocation List, 인증서 폐기 목록)은 CA가 폐기한 인증서를 나열하고 그 CA가 서명한 목록입니다. Windows TLS 라이브러리인 Schannel을 쓰는 Windows 프로그램(예: Windows에 포함된 `curl.exe`)은 각 인증서가 폐기되었는지 확인합니다. Squid가 서명하는 사이트별 인증서에는 CRL이나 OCSP 위치가 없으므로, CA만 설치된 상태에서는 이 확인을 마칠 수 없어 연결이 실패합니다.
+
+```
+CRYPT_E_NO_REVOCATION_CHECK (0x80092012)
+```
+
+CA의 CRL을 클라이언트에 설치하면 폐기 확인을 끄지 않고도 확인을 마칠 수 있습니다. Windows에서 확인한 결과: CRL이 없으면 오류가 나고, 설치하면 사라지며, 제거하면 다시 납니다. 테스트의 Linux curl 클라이언트는 CRL 없이도 SSL-Bump를 거쳐 동작합니다.
+
+**파일** (모두 `certs/`에 있음):
+
+| 파일 | 내용 | 클라이언트 배포 |
+|---|---|---|
+| `squid-ca.crl` | CRL. DER 형식이며 `squid-ca.key`로 서명됩니다. 기본으로 CA 만료 때까지 유효 | Windows 클라이언트 |
+| `index.txt` | CRL 데이터베이스: 이 CA의 폐기 기록(`openssl ca` 형식). 보통 비어 있음 | 아니요 |
+| `crlnumber` | 다음 CRL의 번호(16진수). CRL마다 번호가 커집니다. | 아니요 |
+| `ca.sha256` | 이 데이터베이스가 속한 CA의 SHA-256 지문. 다른 `squid-ca.crt`로 실행하면 거부합니다. | 아니요 |
+
+`generate-crl.sh`는 처음 실행할 때 `index.txt`, `crlnumber`, `ca.sha256`이 모두 없으면 만들고, 그 뒤로는 있는 그대로 씁니다. 초기화하지 않으며, 실행할 때마다 `crlnumber`만 증가합니다. `index.txt`와 `crlnumber`가 `ca.sha256` 없이 이미 있으면(직접 만들었거나 이전 버전 스크립트로 만든 경우), 기존 `squid-ca.crl`이 `squid-ca.crt`로 검증될 때만 `ca.sha256`을 추가하고 기존 `crlnumber`에서 이어 갑니다. `index.txt`의 기록(예: `openssl ca -revoke`로 추가한 것)은 유지되고 새 CRL마다 들어갑니다. 스크립트는 `squid-ca.crl`을 교체하기 전에 새 CRL이 `squid-ca.crt`로 서명 검증되는지, 예상한 번호를 담고 있는지 확인하며, 작업 파일(PEM CRL, OpenSSL 설정)은 끝날 때 삭제합니다. `squid-ca.crt`와 `squid-ca.key`는 바꾸지 않습니다. Squid는 CRL을 읽지 않으므로 CRL을 만들거나 갱신해도 재시작할 필요가 없습니다.
+
+**유효기간.** 기본으로 CRL은 CA가 만료될 때까지 유효합니다. `nextUpdate`를 CA의 `notAfter`보다 60초 앞으로 정합니다. CRL 유효기간을 CA와 맞춰야 할 의무는 없습니다. 하지만 여기서 CRL의 역할은 Windows 폐기 확인을 통과시키는 것이고, 새 CRL은 모든 Windows 클라이언트에 직접 등록해야 하므로, CA만큼 유효한 CRL이면 갱신할 필요가 없습니다. 대가: 나중에 폐기한 인증서는 새 CRL을 배포해야 클라이언트에 알려집니다. Squid의 사이트별 인증서는 `index.txt`에 기록되지 않습니다. 짧은 유효기간(일수 지정)을 쓰면 대신 정기적으로 갱신해야 합니다.
+
+**기존 CA에 CRL 만들기.** `generate-crl.sh`가 생기기 전에 만든 CA에는 `squid-ca.crt`와 `squid-ca.key`만 있습니다. CA를 새로 만들지 말고 다음을 실행합니다.
+
+```bash
+./generate-crl.sh           # 기본 유효기간: CA 만료 때까지
+# ./generate-crl.sh 730     # 또는 일수를 직접 지정 (1-99999)
+```
+
+CRL의 `nextUpdate`(만료일)를 출력하며, 그 날짜가 CA 자체의 만료일보다 늦으면 경고합니다. `index.txt`와 `crlnumber`가 이미 있으면(예: 직접 만든 경우) 위에서 설명한 대로 그대로 씁니다.
+
+**Windows에 설치** (관리자 권한 명령 프롬프트에서, 복사한 파일이 있는 폴더에서). CA는 `Root`(신뢰할 수 있는 루트 인증 기관)에, CRL은 `CA`(중간 인증 기관)에 넣으며, 둘 다 로컬 컴퓨터 저장소입니다.
+
+```bat
+certutil -addstore -f Root squid-ca.crt
+certutil -addstore -f CA squid-ca.crl
+```
+
+**확인과 제거.** 아래 `certutil` 명령의 `"Squid Proxy Local CA"`는 CA의 Common Name이며, Microsoft `certutil` 문서는 이것을 CRL 일치 토큰("CRL issuer Common Name")으로 받습니다. 이 README를 위해 Windows에서 실행한 것은 위의 설치 명령뿐이고, 아래 두 명령은 실행하지 않았습니다.
+
+| 작업 | 명령 (Windows, 관리자 권한) |
+|---|---|
+| 설치된 CRL과 그 `NextUpdate` 보기 | `certutil -store CA "Squid Proxy Local CA"` |
+| CRL 제거 | `certutil -delstore CA "Squid Proxy Local CA"` |
+
+프록시 호스트에서는 `openssl crl -inform DER -in certs/squid-ca.crl -noout -lastupdate -nextupdate -crlnumber`로 같은 날짜와 CRL 번호를 볼 수 있습니다.
+
+**만료 전 갱신.** `nextUpdate` 날짜가 지나면 CRL은 더 이상 최신이 아니어서 Windows가 폐기 확인에 쓸 수 없으며, 같은 오류가 다시 날 것으로 예상됩니다(만료 후 동작은 테스트하지 않음). 기본 유효기간이면 이 날짜는 CA 자체의 만료일이고, 그때는 어차피 CA를 교체해야 합니다([CA 교체](#ca-교체)). 일수를 지정했거나, 클라이언트에 알려야 할 폐기 기록이 `index.txt`에 추가되었으면 CRL을 갱신합니다. `nextUpdate` 전에:
+
+1. 프록시 호스트에서 `./generate-crl.sh`를 실행합니다(필요하면 일수 지정). CA는 그대로입니다.
+2. 새 `certs/squid-ca.crl`을 각 Windows 클라이언트에 복사합니다.
+3. 각 클라이언트에서 이전 CRL을 제거하고 새 CRL을 설치한 뒤, 새 것만 보이는지 확인합니다.
+
+   ```bat
+   certutil -delstore CA "Squid Proxy Local CA"
+   certutil -addstore -f CA squid-ca.crl
+   certutil -store CA "Squid Proxy Local CA"
+   ```
+
+`Root`의 CA 인증서는 바뀌지 않으므로 따로 할 일이 없습니다.
 
 ### 복호화 대상 정하기
 
@@ -483,11 +549,16 @@ pypi.org                 # 정확히 pypi.org만
 
 ```bash
 rm certs/squid-ca.crt certs/squid-ca.key
+# CRL 파일은 이전 CA의 것: 기록으로 보관하되 비켜 둠
+OLD=certs/old-$(date +%Y%m%d)
+mkdir "$OLD" && mv certs/squid-ca.crl certs/index.txt certs/crlnumber certs/ca.sha256 "$OLD"/
 ./generate-ca.sh
 docker compose restart
 ```
 
-그다음 모든 클라이언트에 새 `squid-ca.crt`를 등록하고, 이전 CA는 제거합니다. 사이트별 인증서 DB는 시작할 때마다 새로 만들어지므로, 이전 CA로 만든 인증서가 남지 않습니다.
+이전 CA의 `squid-ca.crl`, `index.txt`, `crlnumber`, `ca.sha256`이 `certs/`에 남아 있으면 `generate-ca.sh`는 실행을 거부합니다. 새 CA가 자기 CRL 데이터베이스로 시작하도록 하기 위해서입니다.
+
+그다음 모든 클라이언트에 새 `squid-ca.crt`를 등록하고, 이전 CA는 제거합니다. Windows에서는 CRL도 교체합니다(이전 CRL 제거 후 새 `squid-ca.crl` 추가, [Windows 클라이언트: CRL](#windows-클라이언트-crl) 참고). 사이트별 인증서 DB는 시작할 때마다 새로 만들어지므로, 이전 CA로 만든 인증서가 남지 않습니다.
 
 ## 운영
 
@@ -638,8 +709,9 @@ uv run pytest tests/test_off.py  # 파일 하나만
 
 | 파일 | 확인하는 내용 |
 |---|---|
-| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 기본적으로 127.0.0.1에만, `EXPOSE` 없음, `SQUIDSTATS_PORT`·`SQUIDSTATS_PUBLISH_HOST`·`SQUIDSTATS_DATA_DIR` 반영. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. `.env`가 없으면 설정이 `.env.template`과 같은 기본값을 갖는지, env 파일의 값이 `SQUID_PORT`(같은 번호로 공개, 패널 포트 포함)와 캐시·로그 디렉터리(패널의 로그 마운트 포함)까지 Squid 서비스에 반영되는지, 경로 대신 이름을 넣으면 `refers to undefined volume`으로 멈추는지. `SQUIDSTATS_VERSION` 하나가 빌드할 릴리스와 이미지 태그를 함께 정하고, 값이 없으면 overlay가 멈추는지. 로컬 파일(`.env`, `squidstats.env`, `squidstats-data/`)이 git에서 제외되는지 |
+| `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 기본적으로 127.0.0.1에만, `EXPOSE` 없음, `SQUIDSTATS_PORT`·`SQUIDSTATS_PUBLISH_HOST`·`SQUIDSTATS_DATA_DIR` 반영. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. `.env`가 없으면 설정이 `.env.template`과 같은 기본값을 갖는지, env 파일의 값이 `SQUID_PORT`(같은 번호로 공개, 패널 포트 포함)와 캐시·로그 디렉터리(패널의 로그 마운트 포함)까지 Squid 서비스에 반영되는지, 경로 대신 이름을 넣으면 `refers to undefined volume`으로 멈추는지. `SQUIDSTATS_VERSION` 하나가 빌드할 릴리스와 이미지 태그를 함께 정하고, 값이 없으면 overlay가 멈추는지. 로컬 파일(`.env`, `squidstats.env`, `squidstats-data/`)과 `certs/`의 CA·CRL 파일이 git에서 제외되는지 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
+| `test_crl.py` | `generate-crl.sh`(`generate-ca.sh`가 실행하는 경우 포함): `certs/`에 정확히 여섯 파일. CA로 검증되고 CA 키를 가리키며, 번호 1이고 기본으로 `nextUpdate`가 CA 만료 직전인 DER CRL(더 긴 일수는 경고). `ca.sha256`에 CA 지문. 파일 권한. 갱신 시 CA와 폐기 기록 유지(테스트 폐기 항목이 계속 포함됨), CRL 번호 증가, 작업 파일 없음. CRL 파일이 없는 기존 CA에 파일 생성. `ca.sha256` 없는 기존 데이터베이스는 그 CRL이 CA로 검증되면 이어서 사용. 아무것도 바꾸지 않고 거부: 일부만 있는 데이터베이스, 다른 CA의 데이터베이스, `ca.sha256`도 이 CA의 CRL도 없는 데이터베이스, 잘못된 일수, CA 없음, `cRLSign` 없는 CA, 맞지 않는 CA 키. 이전 CA의 CRL 파일이 남아 있으면 `generate-ca.sh` 거부 |
 | `test_errors.py` | 잘못된 `SSL_BUMP_MODE`, `LOG_ROTATE_AT`, 세 포트 설정 중 어느 하나의 잘못된 값(범위 밖, 숫자 아님), 같은 포트 두 개, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. 요청이 `access.log`(표준 형식)와 `access_custom.log`(사용자 정의 형식)에 함께 기록됨. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
@@ -687,6 +759,11 @@ git push origin main 1.1.0
 | 컨테이너 종료: `ERROR: SQUID_PORT must be a port number 1-65535` (또는 `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT`) | `.env`의 그 값을 고치세요. 앞에 0이 없는 숫자여야 합니다. |
 | 컨테이너 종료: `ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different` | `.env`에서 세 포트를 서로 다른 번호로 지정하세요. |
 | 컨테이너 종료: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump`에는 CA가 필요합니다. `./generate-ca.sh`를 실행하거나 `SSL_BUMP_MODE=off`로 바꾸세요. |
+| Windows `curl.exe`(또는 다른 Schannel 프로그램): `squid-ca.crt`가 `Root`에 있는데도 `CRYPT_E_NO_REVOCATION_CHECK (0x80092012)` | CRL이 설치되지 않았거나(확인된 원인) 만료되었습니다(테스트하지 않음). 최신 `certs/squid-ca.crl`을 `certutil -addstore -f CA squid-ca.crl`로 설치하세요. `nextUpdate`가 지났으면 먼저 `./generate-crl.sh`로 갱신합니다. [Windows 클라이언트: CRL](#windows-클라이언트-crl) 참고. 확인을 끄지는 마세요(`curl --ssl-no-revoke`). |
+| `generate-crl.sh`: `ERROR: ./certs/index.txt or ./certs/crlnumber is missing` | CRL 데이터베이스가 불완전합니다. 빠진 파일을 백업에서 복원하세요. `crlnumber`를 새로 만들면 CRL 번호가 재사용되고, `index.txt`를 새로 만들면 폐기 기록이 사라집니다. |
+| `generate-crl.sh`: `ERROR: the CRL database in ./certs belongs to another CA` | `ca.sha256`이 `squid-ca.crt`가 아닌 다른 CA를 가리킵니다. 이전 CRL 파일을 옮기지 않고 CA를 교체했거나, `certs/`에 다른 CA 파일이 있습니다. 아무것도 바뀌지 않았습니다. [CA 교체](#ca-교체) 참고 |
+| `generate-crl.sh`: `ERROR: ... exist without ./certs/ca.sha256, and no ./certs/squid-ca.crl signed by ./certs/squid-ca.crt ...` | `index.txt`와 `crlnumber`는 있지만 어느 CA의 것인지 보여 줄 것이 없습니다. 그 데이터베이스로 만든 `squid-ca.crl`을 되돌려 놓고 다시 실행하세요. |
+| `generate-ca.sh`: `ERROR: ... already exists (from a previous CA)` | 이전 CA의 CRL 파일이 `certs/`에 남아 있습니다. [CA 교체](#ca-교체)처럼 옮겨 두세요. |
 | 클라이언트 오류: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump가 켜져 있는데 해당 클라이언트나 도구가 CA를 신뢰하지 않습니다. [CA 신뢰 등록](#클라이언트에-ca-신뢰-등록)을 참고하세요. |
 | CA를 등록했는데도 특정 앱만 프록시를 거치면 실패 | 인증서 고정을 쓰는 앱일 가능성이 큽니다. 그 앱의 도메인을 `ssl-splice-domains.list`에 추가하고 reconfigure 하세요. |
 | `403`, 로그에 `TCP_DENIED` | 허용되지 않은 포트이거나([비표준 포트](#비표준-포트를-쓰는-사이트)), 클라이언트 IP가 사설 대역이 아닙니다(`squid.conf`의 `localnet` ACL). |
@@ -701,7 +778,7 @@ git push origin main 1.1.0
 - 사설망과 localhost 클라이언트만 프록시를 쓸 수 있습니다(`localnet` ACL). 프록시 포트(`SQUID_PORT`, 기본 13128)를 인터넷에 노출하지 마세요.
 - `access.log`와 `access_custom.log`에는 클라이언트가 요청한 URL이 기록됩니다. 호스트와 `logs/` 접근을 제한하세요.
 - **SSL-Bump 사용 시:**
-  - **`certs/squid-ca.key`를 보호하세요.** 이 키를 가진 사람은 이 CA를 신뢰하는 모든 클라이언트에 대해 어떤 HTTPS 사이트든 위장할 수 있습니다. 권한 `600`으로 생성되고 git에서 제외됩니다. 클라이언트에는 절대 복사하지 마세요.
+  - **`certs/squid-ca.key`를 보호하세요.** 이 키를 가진 사람은 이 CA를 신뢰하는 모든 클라이언트에 대해 어떤 HTTPS 사이트든 위장할 수 있습니다. 권한 `600`으로 생성되고 git에서 제외됩니다. 클라이언트에는 절대 복사하지 마세요. `generate-crl.sh`는 CRL 서명에 이 키를 읽습니다. CRL(`squid-ca.crl`)은 공개해도 되며, `index.txt`, `crlnumber`, `ca.sha256`은 프록시 호스트에 두고(권한 `600`) 키와 함께 백업합니다.
   - **복호화된 트래픽은 프록시 안에서 평문입니다.** 비밀번호와 쿠키도 포함되며, 쿼리 문자열까지 포함한 전체 HTTPS URL이 `access.log`와 `access_custom.log`에 기록됩니다.
   - 민감한 사이트(은행, 의료, 개인 메일)는 `ssl-splice-domains.list`에 넣거나, 특정 사이트만 캐시하면 된다면 `SSL_BUMP_MODE=splice`를 쓰세요.
   - 원 서버 인증서는 검증됩니다. `sslproxy_cert_error allow all`처럼 검증을 끄는 설정은 넣지 마세요.

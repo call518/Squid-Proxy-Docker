@@ -43,9 +43,10 @@ def squid(workspace: Path, client_image: None) -> Iterator[Squid]:
 
 @pytest.fixture(scope="session")
 def ca_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A CA created by the real generate-ca.sh, run from a temporary copy."""
+    """A CA (and its CRL) created by the real generate-ca.sh, run from a temporary copy."""
     directory = tmp_path_factory.mktemp("ca")
     shutil.copy(REPO_DIR / "generate-ca.sh", directory)
+    shutil.copy(REPO_DIR / "generate-crl.sh", directory)
     result = run([str(directory / "generate-ca.sh")])
     if result.returncode != 0:
         pytest.fail(f"generate-ca.sh failed:\n{result.stdout}{result.stderr}")

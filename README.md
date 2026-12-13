@@ -59,8 +59,8 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 |---|---|
 | Proxy host | Docker Engine with Docker Compose v2. Tested with Docker 29.10.1 and Compose 5.8.1. The transparent-mode override uses the `!reset` merge tag. Compose 2.24.4 or later is recommended, because older releases have merge bugs around this tag. |
 | Proxy host (transparent mode only) | A Linux host, root access, and `iptables`. To intercept other machines' traffic, the host must also be their gateway, with IP forwarding enabled. |
-| Proxy host (SSL-Bump only) | `bash` and `openssl`, to run `generate-ca.sh`. |
-| Each client (SSL-Bump only) | Trust in `certs/squid-ca.crt`. |
+| Proxy host (SSL-Bump only) | `bash` and `openssl`, to run `generate-ca.sh` and `generate-crl.sh`. Both are tested with OpenSSL 1.1.1k; `generate-crl.sh` also with OpenSSL 3.5.5. |
+| Each client (SSL-Bump only) | Trust in `certs/squid-ca.crt`. Windows clients also need `certs/squid-ca.crl`; see [Windows clients: the CRL](#windows-clients-the-crl). |
 
 ## Repository Files
 
@@ -81,13 +81,15 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `entrypoint.sh` | Container start script. Validates `SSL_BUMP_MODE`, selects the mode file, prepares certificates, then starts Squid. |
 | `iptables-intercept.example.sh` | Example NAT rules for transparent mode. They are **not applied automatically**. |
 | `iptables-policy-route.example.sh` | Example rules for a NAT gateway that routes clients' HTTP/HTTPS to Squid on another host. **Not applied automatically.** See [Squid on another host](#squid-on-another-host-policy-routing). |
-| `generate-ca.sh` | SSL-Bump: creates the local CA in `certs/`. It refuses to overwrite an existing CA. |
+| `generate-ca.sh` | SSL-Bump: creates the local CA in `certs/`, then its CRL with `generate-crl.sh`. It refuses to overwrite an existing CA, or to start over the CRL files of a previous CA. |
+| `generate-crl.sh` | SSL-Bump: creates or renews the CRL of the existing CA (`certs/squid-ca.crl`), without changing the CA. See [Windows clients: the CRL](#windows-clients-the-crl). |
 | `ssl-bump-domains.list` | SSL-Bump: sites that are **always decrypted**. |
 | `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
-| `certs/` | SSL-Bump: CA certificate and key. Ignored by git. |
+| `certs/` | SSL-Bump: CA certificate and key (`squid-ca.crt`, `squid-ca.key`), the CRL (`squid-ca.crl`) and its database (`index.txt`, `crlnumber`, `ca.sha256`). Ignored by git and kept out of the image build context. |
 | `data/` | Disk cache (default `SQUID_DATA_DIR`). Ignored by git. |
 | `logs/` | Logs (default `SQUID_LOGS_DIR`): `access.log` (standard format), `access_custom.log` (custom format) and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
+| `.dockerignore` | Sends only `Dockerfile` to the image build, so `certs/`, `.env` and the other local files never reach the builder. The image copies no files from the build context. |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
 | `domains.list`, `ips.list`, `domains.txt` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
@@ -382,7 +384,7 @@ Client ──HTTPS──▶  │ 1. read site name (SNI)               │
 - **bump** (decrypt): Squid shows the client a certificate for the site, signed on the fly by your local CA. It then reads the request and serves it from the cache or fetches it from the origin. **Responses can be cached.**
 - **splice** (pass through): the same as basic mode. **Nothing is cached**, and the client needs no CA for that site.
 
-The **local CA** consists of `certs/squid-ca.crt` (distributed to clients) and `certs/squid-ca.key` (secret). Squid uses it to sign the per-site certificates.
+The **local CA** consists of `certs/squid-ca.crt` (distributed to clients) and `certs/squid-ca.key` (secret). Squid uses it to sign the per-site certificates. Its CRL, `certs/squid-ca.crl` (distributed to Windows clients), is not used by Squid; see [Windows clients: the CRL](#windows-clients-the-crl).
 
 ### Turning it on
 
@@ -392,6 +394,8 @@ The **local CA** consists of `certs/squid-ca.crt` (distributed to clients) and `
 ./generate-ca.sh            # default validity: 3653 days (10 years or more)
 # ./generate-ca.sh 7305     # or choose the number of days
 ```
+
+This creates `certs/squid-ca.crt` and `certs/squid-ca.key`, then runs `generate-crl.sh`, which adds the CRL (`certs/squid-ca.crl`, valid until the CA expires) and its database (`certs/index.txt`, `certs/crlnumber`, `certs/ca.sha256`).
 
 **2. Choose the mode** in `.env` (see [Choosing what gets decrypted](#choosing-what-gets-decrypted)):
 
@@ -428,7 +432,7 @@ Copy `certs/squid-ca.crt` to each client. **Never copy `squid-ca.key`.**
 |---|---|
 | Debian / Ubuntu | `sudo cp squid-ca.crt /usr/local/share/ca-certificates/squid-ca.crt && sudo update-ca-certificates` |
 | RHEL / Rocky / Alma | `sudo cp squid-ca.crt /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust` |
-| Windows (administrator) | `certutil -addstore -f Root squid-ca.crt` |
+| Windows (administrator) | `certutil -addstore -f Root squid-ca.crt`, then the CRL: see [Windows clients: the CRL](#windows-clients-the-crl) |
 | macOS | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain squid-ca.crt` |
 
 **Programs with their own trust store** need it separately:
@@ -441,6 +445,68 @@ Copy `certs/squid-ca.crt` to each client. **Never copy `squid-ca.key`.**
 | pip | `export PIP_CERT=/path/to/bundle.pem` (same bundle as above) |
 | Java | `keytool -importcert -cacerts -alias squid-ca -file squid-ca.crt -storepass changeit -noprompt` |
 | curl (one-off) | `curl --cacert squid-ca.crt ...` |
+
+### Windows clients: the CRL
+
+**Why it is needed.** A CRL (certificate revocation list) is a list, signed by a CA, of the certificates that the CA has revoked. Windows programs that use Schannel, the Windows TLS library (for example `curl.exe` that comes with Windows), check whether each certificate is revoked. The per-site certificates that Squid signs carry no CRL or OCSP location, so with only the CA installed that check cannot complete, and the connection fails:
+
+```
+CRYPT_E_NO_REVOCATION_CHECK (0x80092012)
+```
+
+Installing the CA's CRL on the client lets the check complete, without turning revocation checking off. This was confirmed on Windows: the error appears without the CRL, disappears once it is installed, and returns when it is removed. The Linux curl client in the tests works through SSL-Bump without the CRL.
+
+**Files** (all in `certs/`):
+
+| File | Content | Goes to clients |
+|---|---|---|
+| `squid-ca.crl` | The CRL, DER format, signed by `squid-ca.key`. Valid until the CA expires, by default. | Windows clients |
+| `index.txt` | The CRL database: revocation records of this CA, in `openssl ca` format. Usually empty. | No |
+| `crlnumber` | Number of the next CRL (hexadecimal). Each CRL gets a higher number. | No |
+| `ca.sha256` | SHA-256 fingerprint of the CA that the database belongs to. A run with another `squid-ca.crt` is refused. | No |
+
+`generate-crl.sh` creates `index.txt`, `crlnumber` and `ca.sha256` on its first run, when none of them exists, and from then on uses them as they are: it never resets them, and each run only increments `crlnumber`. If `index.txt` and `crlnumber` already exist without `ca.sha256` (made by hand or by an earlier version of the script), it adds `ca.sha256` only after the existing `squid-ca.crl` verifies against `squid-ca.crt`, and continues from the existing `crlnumber`. Records in `index.txt` (for example added with `openssl ca -revoke`) are kept and listed in every new CRL. Before it replaces `squid-ca.crl`, the script checks that the new CRL verifies against `squid-ca.crt` and carries the expected number; work files (PEM CRL, OpenSSL configuration) are removed when it ends. It never changes `squid-ca.crt` or `squid-ca.key`. Squid does not read the CRL, so creating or renewing it needs no restart.
+
+**Validity.** By default the CRL is valid until the CA expires: its `nextUpdate` is set 60 seconds before the CA's `notAfter`. A CRL does not have to match the CA's validity, but here its job is to let the Windows revocation check succeed, and every new CRL must be installed on every Windows client by hand, so a CRL that lasts as long as the CA needs no renewal. The cost: a certificate you revoke later is only known to the clients once you distribute a new CRL. Squid's per-site certificates are not recorded in `index.txt`. A shorter validity (a number of days) forces regular renewal instead.
+
+**Creating the CRL for an existing CA.** A CA created before `generate-crl.sh` existed has only `squid-ca.crt` and `squid-ca.key`. Do not create a new CA; run:
+
+```bash
+./generate-crl.sh           # default validity: until the CA expires
+# ./generate-crl.sh 730     # or choose the number of days (1-99999)
+```
+
+It prints the CRL's `nextUpdate` (its expiry) and warns if that date is later than the CA's own expiry. If `index.txt` and `crlnumber` already exist (for example made by hand), they are used as they are; see above.
+
+**Installing on Windows** (Command Prompt as administrator, in the folder with the copied files). The CA goes in `Root` (trusted root CAs), the CRL in `CA` (intermediate CAs), both in the local computer stores:
+
+```bat
+certutil -addstore -f Root squid-ca.crt
+certutil -addstore -f CA squid-ca.crl
+```
+
+**Checking and removing.** In the `certutil` commands below, `"Squid Proxy Local CA"` is the CA's Common Name, which Microsoft's `certutil` documentation accepts as the CRL match token ("CRL issuer Common Name"). Only the installing commands above were run on Windows for this README; these two were not.
+
+| Task | Command (Windows, administrator) |
+|---|---|
+| Show the installed CRL, with its `NextUpdate` | `certutil -store CA "Squid Proxy Local CA"` |
+| Remove the CRL | `certutil -delstore CA "Squid Proxy Local CA"` |
+
+On the proxy host, `openssl crl -inform DER -in certs/squid-ca.crl -noout -lastupdate -nextupdate -crlnumber` shows the same dates and the CRL number.
+
+**Renewing before it expires.** After its `nextUpdate` date a CRL is no longer current, and Windows cannot use it for the revocation check; expect the same error to return (the behavior after expiry was not tested). With the default validity this date is the CA's own expiry, when the CA must be replaced anyway ([Replacing the CA](#replacing-the-ca)). Renew the CRL when you chose a number of days, or when `index.txt` gained a revocation record that clients should learn about. Before `nextUpdate`:
+
+1. On the proxy host: `./generate-crl.sh` (optionally with the number of days). The CA stays the same.
+2. Copy the new `certs/squid-ca.crl` to each Windows client.
+3. On each client, remove the old CRL, install the new one, and check that only the new one is listed:
+
+   ```bat
+   certutil -delstore CA "Squid Proxy Local CA"
+   certutil -addstore -f CA squid-ca.crl
+   certutil -store CA "Squid Proxy Local CA"
+   ```
+
+The CA certificate in `Root` does not change and needs no action.
 
 ### Choosing what gets decrypted
 
@@ -481,11 +547,16 @@ For example, after a key leak or expiry:
 
 ```bash
 rm certs/squid-ca.crt certs/squid-ca.key
+# The CRL files belong to the old CA: keep them as a record, out of the way.
+OLD=certs/old-$(date +%Y%m%d)
+mkdir "$OLD" && mv certs/squid-ca.crl certs/index.txt certs/crlnumber certs/ca.sha256 "$OLD"/
 ./generate-ca.sh
 docker compose restart
 ```
 
-Then install the new `squid-ca.crt` on every client and remove the old CA from them. The per-site certificate DB is rebuilt on every start, so no stale certificates remain.
+`generate-ca.sh` refuses to run while `squid-ca.crl`, `index.txt`, `crlnumber` or `ca.sha256` of the old CA are still in `certs/`, so that the new CA starts its own CRL database.
+
+Then install the new `squid-ca.crt` on every client and remove the old CA from them. On Windows, also replace the CRL (remove the old one, add the new `squid-ca.crl`; see [Windows clients: the CRL](#windows-clients-the-crl)). The per-site certificate DB is rebuilt on every start, so no stale certificates remain.
 
 ## Operations
 
@@ -636,8 +707,9 @@ uv run pytest tests/test_off.py  # one file
 
 | File | What it checks |
 |---|---|
-| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only by default, no `EXPOSE`; `SQUIDSTATS_PORT`, `SQUIDSTATS_PUBLISH_HOST` and `SQUIDSTATS_DATA_DIR` are used; with the intercept override: no published ports and the chosen listen address) and the test override. Without `.env` the settings take their defaults, equal to `.env.template`, and values in an env file reach the Squid service, including `SQUID_PORT` (published as the same number, and the panel's port) and the cache and log directories (also the panel's log mount); a name instead of a path stops with `refers to undefined volume`. One `SQUIDSTATS_VERSION` names both the built release and the image tag, and the overlay stops without it. The local files (`.env`, `squidstats.env`, `squidstats-data/`) are ignored by git. |
+| `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only by default, no `EXPOSE`; `SQUIDSTATS_PORT`, `SQUIDSTATS_PUBLISH_HOST` and `SQUIDSTATS_DATA_DIR` are used; with the intercept override: no published ports and the chosen listen address) and the test override. Without `.env` the settings take their defaults, equal to `.env.template`, and values in an env file reach the Squid service, including `SQUID_PORT` (published as the same number, and the panel's port) and the cache and log directories (also the panel's log mount); a name instead of a path stops with `refers to undefined volume`. One `SQUIDSTATS_VERSION` names both the built release and the image tag, and the overlay stops without it. The local files (`.env`, `squidstats.env`, `squidstats-data/`) and the CA and CRL files in `certs/` are ignored by git. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
+| `test_crl.py` | `generate-crl.sh`, also as run by `generate-ca.sh`: exactly the six files in `certs/`; a DER CRL that verifies against the CA, names its key and has number 1 and, by default, a `nextUpdate` just before the CA's expiry (a longer number of days warns); `ca.sha256` holds the CA's fingerprint; file modes. Renewal keeps the CA and the revocation records (a test revocation stays listed), increments the CRL number and leaves no work files. An existing CA without CRL files gets them. An existing database without `ca.sha256` is continued once its CRL verifies against the CA. Refused, with nothing changed: a partial database, a database of another CA, a database without `ca.sha256` and without a CRL of this CA, invalid days, a missing CA, a CA without `cRLSign`, a CA key that does not match; `generate-ca.sh` refuses while CRL files of a previous CA remain. |
 | `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, an invalid port (out of range, not a number) in any of the three port settings, two equal ports, and `bump` without a CA, all exit with a clear message. |
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. A request is logged in both `access.log` (standard format) and `access_custom.log` (custom format). `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
@@ -685,6 +757,11 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 | Container exits: `ERROR: SQUID_PORT must be a port number 1-65535` (or `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT`) | Fix that value in `.env`: a number without leading zeros. |
 | Container exits: `ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different` | Give the three ports different numbers in `.env`. |
 | Container exits: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump` need the CA. Run `./generate-ca.sh`, or set `SSL_BUMP_MODE=off`. |
+| Windows `curl.exe` (or another Schannel program): `CRYPT_E_NO_REVOCATION_CHECK (0x80092012)` although `squid-ca.crt` is in `Root` | The CRL is not installed (confirmed cause), or it has expired (not tested). Install the current `certs/squid-ca.crl` with `certutil -addstore -f CA squid-ca.crl`; renew it first with `./generate-crl.sh` if its `nextUpdate` has passed. See [Windows clients: the CRL](#windows-clients-the-crl). Do not turn off the check (`curl --ssl-no-revoke`). |
+| `generate-crl.sh`: `ERROR: ./certs/index.txt or ./certs/crlnumber is missing` | The CRL database is incomplete. Restore the missing file from a backup. A new `crlnumber` would reuse CRL numbers, and a new `index.txt` would lose revocation records. |
+| `generate-crl.sh`: `ERROR: the CRL database in ./certs belongs to another CA` | `ca.sha256` names another CA than `squid-ca.crt`: the CA was replaced without moving the old CRL files away, or the wrong CA file is in `certs/`. Nothing was changed. See [Replacing the CA](#replacing-the-ca). |
+| `generate-crl.sh`: `ERROR: ... exist without ./certs/ca.sha256, and no ./certs/squid-ca.crl signed by ./certs/squid-ca.crt ...` | `index.txt` and `crlnumber` exist, but nothing shows which CA they belong to. Put back the `squid-ca.crl` made with them, then run the script again. |
+| `generate-ca.sh`: `ERROR: ... already exists (from a previous CA)` | CRL files of the old CA are still in `certs/`. Move them away as shown in [Replacing the CA](#replacing-the-ca). |
 | Client error: `self signed certificate in certificate chain` / `unable to get local issuer certificate` | SSL-Bump is on and that client or tool does not trust the CA. See [Trusting the CA on clients](#trusting-the-ca-on-clients). |
 | An app fails through the proxy even though the CA is trusted | The app probably pins certificates. Add its domains to `ssl-splice-domains.list`, then reconfigure. |
 | `403` and `TCP_DENIED` in the log | Either the port is not allowed ([Non-Standard Ports](#sites-on-non-standard-ports)), or the client IP is not in a private range (the `localnet` ACL in `squid.conf`). |
@@ -699,7 +776,7 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 - Only private-network and localhost clients may use the proxy (the `localnet` ACL). Do not expose the proxy port (`SQUID_PORT`, default 13128) to the Internet.
 - `access.log` and `access_custom.log` record the URLs that clients request. Restrict access to the host and to `logs/`.
 - **With SSL-Bump:**
-  - **Protect `certs/squid-ca.key`.** Anyone who holds it can impersonate any HTTPS site to every client that trusts your CA. It is created with mode `600` and is ignored by git. Never copy it to clients.
+  - **Protect `certs/squid-ca.key`.** Anyone who holds it can impersonate any HTTPS site to every client that trusts your CA. It is created with mode `600` and is ignored by git. Never copy it to clients. `generate-crl.sh` reads it to sign the CRL. The CRL (`squid-ca.crl`) is public; `index.txt`, `crlnumber` and `ca.sha256` stay on the proxy host (mode `600`), backed up together with the key.
   - **Decrypted traffic is plaintext inside the proxy.** That includes passwords and cookies, and the full HTTPS URLs, including query strings, appear in `access.log` and `access_custom.log`.
   - Keep sensitive sites (banking, health, personal mail) in `ssl-splice-domains.list`, or use `SSL_BUMP_MODE=splice` if only specific sites need caching.
   - Origin certificates are verified. Do not add `sslproxy_cert_error allow all` or similar settings that disable verification.
