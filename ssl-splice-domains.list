@@ -7,3 +7,7 @@
 # (e.g. banking). Examples:
 #.example-bank.com
 #.example-pinned-app.com
+
+# Microsoft Windows Diagnostics and Telemetry
+v10.events.data.microsoft.com
+v20.events.data.microsoft.com
