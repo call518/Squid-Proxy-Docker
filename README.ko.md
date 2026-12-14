@@ -87,7 +87,7 @@ HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설�
 | `ssl-splice-domains.list` | SSL-Bump: **절대 복호화하지 않을** 사이트. bump 목록보다 우선합니다. |
 | `certs/` | SSL-Bump: CA 인증서와 키(`squid-ca.crt`, `squid-ca.key`), CRL(`squid-ca.crl`)과 그 데이터베이스(`index.txt`, `crlnumber`, `ca.sha256`). git에서 제외되고, 이미지 빌드 컨텍스트에도 들어가지 않습니다. |
 | `data/` | 디스크 캐시(`SQUID_DATA_DIR` 기본값) (git 제외) |
-| `logs/` | 로그(`SQUID_LOGS_DIR` 기본값): `access.log`(표준 형식), `access_custom.log`(사용자 정의 형식), `cache.log`와 회전된 `.0`–`.13` 파일 (git 제외) |
+| `logs/` | 로그(`SQUID_LOGS_DIR` 기본값): `access.log`(표준 형식), `access_custom.log`(사용자 정의 형식), `cache.log`와 회전된 `.0`–`.13` 파일(`LOG_ROTATE_KEEP`), logrotate 상태 파일 `.logrotate.status` (git 제외) |
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
 | `.dockerignore` | 이미지 빌드에 `Dockerfile`만 보내므로 `certs/`, `.env` 등 로컬 파일은 빌더에 전달되지 않습니다. 이미지는 빌드 컨텍스트에서 파일을 복사하지 않습니다. |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
@@ -109,6 +109,7 @@ docker compose up -d       # 또는 run-*.sh 스크립트. 컨테이너를 재�
 | `TIMEZONE` | `Asia/Seoul` | Squid와 SquidStats 컨테이너의 시간대(`TZ`). `LOG_ROTATE_AT`이 이 시간대를 따릅니다. |
 | `SSL_BUMP_MODE` | `off` | HTTPS 처리 방식: `off`, `splice`, `bump`. [고급: HTTPS 캐시 (SSL-Bump)](#고급-https-캐시-ssl-bump) 참고 |
 | `LOG_ROTATE_AT` | `00:00` | 하루 한 번 로그를 회전하는 시각(`HH:MM`) 또는 `off`. [운영](#운영) 참고 |
+| `LOG_ROTATE_KEEP` | `14` | 로그마다 남길 이전 파일 수(`.0`부터 `.N-1`까지), 1–999 |
 | `SQUID_PORT` | `13128` | 클라이언트가 지정하는 명시적 프록시 포트. 호스트에도 같은 번호로 공개되며, SquidStats 패널도 이 포트를 씁니다. [포트](#포트) 참고 |
 | `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT` | `13129`, `13130` | 투명 방식: TCP 80 / 443을 리디렉트하는 포트. `iptables-intercept.example.sh`도 `.env`에서 읽습니다. [포트](#포트) 참고 |
 | `SQUID_DATA_DIR` | `./data` | 디스크 캐시를 둘 호스트 디렉터리. 예: 다른 디스크 |
@@ -573,7 +574,7 @@ docker compose restart
 | 컨테이너 출력 | `docker logs Squad-Proxy` |
 | 접근 / 캐시 로그 | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
 | 이미지 빌드 | `./build-squid-docker-image.sh` (Docker Hub push 전에 확인을 묻습니다) |
-| 로그 즉시 회전 | `docker exec Squad-Proxy squid-openssl -k rotate` |
+| 로그 즉시 회전 | `docker exec Squad-Proxy logrotate -f -s /var/log/squid/.logrotate.status /etc/squid/logrotate.conf` |
 
 **시작 스크립트:** 각 스크립트는 한 가지 구성의 파일로 `docker compose ... up -d --remove-orphans`를 실행합니다. 어느 디렉터리에서 실행해도 됩니다. `--remove-orphans`는 다른 구성에서 남은 SquidStats 컨테이너를 지웁니다.
 
@@ -586,7 +587,11 @@ docker compose restart
 
 스크립트는 iptables 규칙을 적용하지 않고(투명 방식, [투명 방식](#투명-방식-intercept) 참고), `.env`와 `squidstats.env`도 만들지 않습니다(패널, [모니터링](#모니터링-squidstats-선택) 참고).
 
-**로그 회전:** 컨테이너가 `.env`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너 시간대 `TIMEZONE` 기준)에 하루 한 번 `access.log`, `access_custom.log`, `cache.log`를 회전합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `squid.conf`의 `logfile_rotate 14`에 따라 이전 파일 14개(`.0`–`.13`)를 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. `LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다. 예를 들어 호스트의 logrotate가 대신 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotating logs`가 찍힙니다.
+**로그 회전:** 컨테이너 안의 logrotate가 `logs/`의 로그(`*.log`: `access.log`, `access_custom.log`, `cache.log`)를 하루 한 번 회전합니다. 실행은 cron이 `.env`의 `LOG_ROTATE_AT` 시각(기본 `00:00`, 컨테이너 시간대 `TIMEZONE` 기준)에 합니다. 현재 파일은 `.0`이 되고 이전 파일은 번호가 하나씩 올라가며, `LOG_ROTATE_KEEP`(기본 14)개의 이전 파일(`.0`–`.13`)을 남기고 가장 오래된 파일은 지웁니다. 이전 파일은 압축하지 않습니다. 이름을 바꾼 뒤 logrotate가 `squid-openssl -k rotate`를 실행해 Squid가 로그를 다시 열게 합니다. 이를 위해 `squid.conf`에 `logfile_rotate 0`이 필요합니다(아니면 Squid가 파일 이름을 한 번 더 바꾸므로, 컨테이너가 오류와 함께 종료합니다).
+
+logrotate는 달력 날짜 기준으로 하루 최대 한 번 회전하고, 마지막 회전 날짜를 `logs/.logrotate.status`에 기록하므로 컨테이너를 다시 만들어도 날짜가 유지됩니다. 컨테이너가 기동할 때마다 한 번 더 실행되므로, `LOG_ROTATE_AT`에 컨테이너가 꺼져 있었다면 놓친 회전은 다음 기동 때 이루어집니다. 상태 파일이 없는 첫 기동에서는 날짜만 기록하므로 첫 회전은 다음 날입니다. 날짜 기준이므로 기동 시 회전이나 수동 회전(`logrotate -f`, 위 표 참고)도 그날의 회전으로 치며, 그날 예정된 회전은 다음 날로 넘어갑니다.
+
+`LOG_ROTATE_AT=off`로 두면 자동 회전을 끕니다(cron도, 기동 시 회전도 없음). 예를 들어 호스트의 logrotate가 파일 이름을 바꾸고 `squid-openssl -k rotate`를 실행하는 경우입니다. 값을 바꾼 뒤에는 `docker compose up -d`로 반영하세요. 회전할 때마다 `docker logs`에 `Rotated logs`가 찍히고, logrotate 오류도 그곳에 나옵니다.
 
 **접근 로그:** `squid.conf`에 `access_log` 줄이 두 개 있어 모든 요청이 두 파일에 함께 기록됩니다.
 
@@ -712,7 +717,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_config.py` | 스크립트 문법. `docker-compose.yaml`, 투명 방식 override(host 네트워크, 포트 없음), SquidStats overlay(네트워크 공유, 패널 포트는 기본적으로 127.0.0.1에만, `EXPOSE` 없음, `SQUIDSTATS_PORT`·`SQUIDSTATS_PUBLISH_HOST`·`SQUIDSTATS_DATA_DIR` 반영. 투명 방식 override와 함께면 게시 포트 없음, 지정한 대기 주소), 테스트 override의 유효성. `.env`가 없으면 설정이 `.env.template`과 같은 기본값을 갖는지, env 파일의 값이 `SQUID_PORT`(같은 번호로 공개, 패널 포트 포함)와 캐시·로그 디렉터리(패널의 로그 마운트 포함)까지 Squid 서비스에 반영되는지, 경로 대신 이름을 넣으면 `refers to undefined volume`으로 멈추는지. `SQUIDSTATS_VERSION` 하나가 빌드할 릴리스와 이미지 태그를 함께 정하고, 값이 없으면 overlay가 멈추는지. 로컬 파일(`.env`, `squidstats.env`, `squidstats-data/`)과 `certs/`의 CA·CRL 파일이 git에서 제외되는지 |
 | `test_ca.py` | `generate-ca.sh`: CA 확장, 키 권한 `600`, 10년 이상 유효기간, 덮어쓰기 거부 |
 | `test_crl.py` | `generate-crl.sh`(`generate-ca.sh`가 실행하는 경우 포함): `certs/`에 정확히 여섯 파일. CA로 검증되고 CA 키를 가리키며, 번호 1이고 기본으로 `nextUpdate`가 CA 만료 직전인 DER CRL(더 긴 일수는 경고). `ca.sha256`에 CA 지문. 파일 권한. 갱신 시 CA와 폐기 기록 유지(테스트 폐기 항목이 계속 포함됨), CRL 번호 증가, 작업 파일 없음. CRL 파일이 없는 기존 CA에 파일 생성. `ca.sha256` 없는 기존 데이터베이스는 그 CRL이 CA로 검증되면 이어서 사용. 아무것도 바꾸지 않고 거부: 일부만 있는 데이터베이스, 다른 CA의 데이터베이스, `ca.sha256`도 이 CA의 CRL도 없는 데이터베이스, 잘못된 일수, CA 없음, `cRLSign` 없는 CA, 맞지 않는 CA 키. 이전 CA의 CRL 파일이 남아 있으면 `generate-ca.sh` 거부 |
-| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`, `LOG_ROTATE_AT`, 세 포트 설정 중 어느 하나의 잘못된 값(범위 밖, 숫자 아님), 같은 포트 두 개, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
+| `test_errors.py` | 잘못된 `SSL_BUMP_MODE`, `LOG_ROTATE_AT`, `LOG_ROTATE_KEEP`, 세 포트 설정 중 어느 하나의 잘못된 값(범위 밖, 숫자 아님), 같은 포트 두 개, CA 없는 `bump`가 모두 명확한 메시지와 함께 종료 |
 | `test_off.py` | CA 없이 기동. HTTP 캐시. HTTPS는 원래 인증서로 터널. 요청이 `access.log`(표준 형식)와 `access_custom.log`(사용자 정의 형식)에 함께 기록됨. `reconfigure` 정상. 캐시 관리자(`mgr:info`)는 localhost에서만 응답 |
 | `test_bump.py` | CA 없는 클라이언트는 거부. HTTPS 복호화·캐시. 원 서버 인증서 오류 시 503. splice 목록 우선 |
 | `test_splice.py` | bump 목록만 복호화 |
@@ -720,7 +725,7 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_intercept.py` | `off`·`bump` 모드에서 `iptables-intercept.example.sh`: 게이트웨이 클라이언트와 로컬 트래픽이 가로채지고 캐시됨, 투명 방식 포트 직접 접속 차단, `BYPASS_DST` 목적지(기본 127.0.0.1)는 가로채지 않음 |
 | `test_intercept_ports.py` | `.env`의 기본값이 아닌 포트: Squid가 그 포트에서 대기하고, `iptables-intercept.example.sh`가 `.env`에서 읽어(파일이 없으면 기본값, 환경 변수가 우선) 그 포트로 리디렉트하며, 게이트웨이 클라이언트가 가로채지는지. 잘못되거나 같은 포트면 규칙을 추가하기 전에 스크립트가 멈추는지 |
 | `test_policy_route.py` | `iptables-policy-route.example.sh`: 게이트웨이 컨테이너 뒤의 프록시 설정 없는 클라이언트가 별도 Squid 컨테이너를 거침. Squid가 클라이언트 LAN에 있는 경우(`off`, `bump`)와 별도 네트워크에 있는 경우(`off`). Squid가 클라이언트 자신의 주소를 보고 `ORIGINAL_DST`를 기록하며 캐시함. 규칙 순서, `BYPASS_DST` 기본값과 `none`, 다시 실행하면 규칙을 바꾸는지, `status`(`ip_forward`가 꺼진 경우 포함)와 `remove`, 잘못된 값이면 규칙을 추가하기 전에 멈추는지도 확인 |
-| `test_logrotate.py` | Squid가 포그라운드로 돌 때도 `squid-openssl -k rotate`가 동작함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림) |
+| `test_logrotate.py` | logrotate가 로그 이름을 바꾸고 포그라운드로 도는 Squid가 로그를 다시 엶, 놓친 날은 기동 시 한 번만 회전함, `LOG_ROTATE_AT` 시각에 매일 회전이 실행됨(테스트가 최대 약 2분 기다림), `LOG_ROTATE_KEEP`개의 이전 파일을 남김, `off`이면 cron을 띄우지 않음, 자동 회전이 켜져 있을 때 `logfile_rotate 0`이 없는 `squid.conf`는 오류와 함께 종료 |
 | `test_restart.py` | Squid가 정상 종료 없이 강제 종료된 뒤(Windows 재부팅, Docker Desktop 재시작과 같은 상황) 같은 컨테이너가 다시 기동해 요청을 처리함. 남아 있는 PID 파일 때문에 멈추지 않음 |
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
 | `test_squidstats.py` (마커 `squidstats`) | 실제 Squid 서비스와 SquidStats overlay: 패널이 응답함, 캐시 관리자를 거부당하지 않고 읽음, 오류 로그가 없음, PDF 보고서를 만들 수 있음, `SQUIDSTATS_LISTEN_HOST=127.0.0.1`이면 공유 네트워크 안에서만 패널에 접속됨, 다른 `SQUIDSTATS_PORT`를 주면 패널 포트가 옮겨짐, 다른 클라이언트에게는 캐시 관리자가 여전히 닫혀 있음. 첫 실행은 GitHub에서 이미지를 빌드합니다(약 2분). |
@@ -756,6 +761,7 @@ git push origin main 1.1.0
 |---|---|
 | 컨테이너 종료: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | `.env`의 값을 고치세요. |
 | 컨테이너 종료: `ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off'` | 시는 두 자리로 쓰세요. 예: `3:00`이 아니라 `03:00` |
+| 컨테이너 종료: `ERROR: LOG_ROTATE_AT needs 'logfile_rotate 0' in squid.conf` | `squid.conf`가 이전 템플릿에서 복사된 것입니다. `logfile_rotate 0`으로 바꾸고(`squid.conf.template` 참고) `docker compose up -d`를 실행하세요. |
 | 컨테이너 종료: `ERROR: SQUID_PORT must be a port number 1-65535` (또는 `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT`) | `.env`의 그 값을 고치세요. 앞에 0이 없는 숫자여야 합니다. |
 | 컨테이너 종료: `ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different` | `.env`에서 세 포트를 서로 다른 번호로 지정하세요. |
 | 컨테이너 종료: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump`에는 CA가 필요합니다. `./generate-ca.sh`를 실행하거나 `SSL_BUMP_MODE=off`로 바꾸세요. |

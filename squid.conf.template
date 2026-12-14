@@ -123,9 +123,10 @@ refresh_pattern \/InRelease$ 0 0% 0 refresh-ims
 refresh_pattern \/(Translation-.*)(|\.bz2|\.gz|\.xz)$ 0 0% 0 refresh-ims
 refresh_pattern . 0 20% 4320
 
-# Rotate log files: number of old files kept (access.log.0 ... .13). The
-# rotation itself runs daily at LOG_ROTATE_AT (entrypoint.sh, docker-compose.yaml).
-logfile_rotate 14
+# Log rotation: logrotate renames the logs daily at LOG_ROTATE_AT and keeps
+# LOG_ROTATE_KEEP old files (entrypoint.sh, .env). "squid -k rotate" must then
+# only reopen them, so keep 0 here; entrypoint.sh refuses to start otherwise.
+logfile_rotate 0
 
 # via version off
 via on	# 프록시 경유 정보 전달, HTTP 표준 준수

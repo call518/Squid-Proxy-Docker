@@ -53,3 +53,10 @@ def test_invalid_log_rotate_at_exits_with_message(squid: Squid, value: str) -> N
     code, logs = squid.start_expect_exit("off", log_rotate_at=value)
     assert code == 1
     assert f"LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off' (got '{value}')" in logs
+
+
+@pytest.mark.parametrize("value", ["0", "1000", "07", "-1", "x"])
+def test_invalid_log_rotate_keep_exits_with_message(squid: Squid, value: str) -> None:
+    code, logs = squid.start_expect_exit("off", log_rotate_keep=value)
+    assert code == 1
+    assert f"LOG_ROTATE_KEEP must be a number 1-999 (got '{value}')" in logs

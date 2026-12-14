@@ -71,7 +71,7 @@ def test_compose_file_valid() -> None:
 
 # Squid settings that docker-compose.yaml reads from .env.
 SQUID_SETTINGS = {
-    "SQUID_IMAGE", "TIMEZONE", "SSL_BUMP_MODE", "LOG_ROTATE_AT", "SQUID_PORT",
+    "SQUID_IMAGE", "TIMEZONE", "SSL_BUMP_MODE", "LOG_ROTATE_AT", "LOG_ROTATE_KEEP", "SQUID_PORT",
     "SQUID_INTERCEPT_HTTP_PORT", "SQUID_INTERCEPT_HTTPS_PORT", "SQUID_DATA_DIR", "SQUID_LOGS_DIR",
 }  # fmt: skip
 
@@ -98,6 +98,7 @@ def test_compose_defaults_without_env() -> None:
     assert "TZ: Asia/Seoul" in config
     assert 'SSL_BUMP_MODE: "off"' in config
     assert 'LOG_ROTATE_AT: "00:00"' in config
+    assert 'LOG_ROTATE_KEEP: "14"' in config
     assert 'published: "13128"' in config and "target: 13128" in config
     assert 'SQUID_PORT: "13128"' in config
     assert 'SQUID_INTERCEPT_HTTP_PORT: "13129"' in config
@@ -111,7 +112,7 @@ def test_compose_reads_settings_from_env_file(tmp_path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(
         "SQUID_IMAGE=example/squid:1.0\nTIMEZONE=UTC\nSSL_BUMP_MODE=bump\n"
-        "LOG_ROTATE_AT=03:30\nSQUID_PORT=23128\n"
+        "LOG_ROTATE_AT=03:30\nLOG_ROTATE_KEEP=30\nSQUID_PORT=23128\n"
         "SQUID_INTERCEPT_HTTP_PORT=23129\nSQUID_INTERCEPT_HTTPS_PORT=23130\n"
         "SQUID_DATA_DIR=/mnt/cache/squid\nSQUID_LOGS_DIR=/mnt/logs/squid\n"
     )
@@ -120,6 +121,7 @@ def test_compose_reads_settings_from_env_file(tmp_path) -> None:
     assert "TZ: UTC" in config
     assert "SSL_BUMP_MODE: bump" in config
     assert 'LOG_ROTATE_AT: "03:30"' in config
+    assert 'LOG_ROTATE_KEEP: "30"' in config
     # Same port on the host and in the container; entrypoint.sh gets it too.
     assert 'published: "23128"' in config and "target: 23128" in config
     assert 'SQUID_PORT: "23128"' in config

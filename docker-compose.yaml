@@ -8,8 +8,9 @@ services:
       - TZ=${TIMEZONE:-Asia/Seoul}
       # HTTPS handling: off (no decryption, no CA) | splice | bump (need ./generate-ca.sh)
       - SSL_BUMP_MODE=${SSL_BUMP_MODE:-off}
-      # Daily log rotation time (HH:MM, TZ above) | off; files kept: logfile_rotate in squid.conf
+      # Daily log rotation time (HH:MM, TZ above) | off, and old files kept per log
       - LOG_ROTATE_AT=${LOG_ROTATE_AT:-00:00}
+      - LOG_ROTATE_KEEP=${LOG_ROTATE_KEEP:-14}
       # Ports Squid listens on (entrypoint.sh writes them into modes/*.conf):
       # explicit proxy, transparent HTTP, transparent HTTPS
       - SQUID_PORT=${SQUID_PORT:-13128}

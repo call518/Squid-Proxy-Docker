@@ -87,7 +87,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `ssl-splice-domains.list` | SSL-Bump: sites that are **never decrypted**. This list wins over the bump list. |
 | `certs/` | SSL-Bump: CA certificate and key (`squid-ca.crt`, `squid-ca.key`), the CRL (`squid-ca.crl`) and its database (`index.txt`, `crlnumber`, `ca.sha256`). Ignored by git and kept out of the image build context. |
 | `data/` | Disk cache (default `SQUID_DATA_DIR`). Ignored by git. |
-| `logs/` | Logs (default `SQUID_LOGS_DIR`): `access.log` (standard format), `access_custom.log` (custom format) and `cache.log`, plus rotated `.0`–`.13` files. Ignored by git. |
+| `logs/` | Logs (default `SQUID_LOGS_DIR`): `access.log` (standard format), `access_custom.log` (custom format) and `cache.log`, plus rotated `.0`–`.13` files (`LOG_ROTATE_KEEP`) and logrotate's state file `.logrotate.status`. Ignored by git. |
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
 | `.dockerignore` | Sends only `Dockerfile` to the image build, so `certs/`, `.env` and the other local files never reach the builder. The image copies no files from the build context. |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
@@ -109,6 +109,7 @@ docker compose up -d       # or a run-*.sh script; recreates the container
 | `TIMEZONE` | `Asia/Seoul` | Time zone (`TZ`) of the Squid and SquidStats containers. `LOG_ROTATE_AT` uses it. |
 | `SSL_BUMP_MODE` | `off` | HTTPS handling: `off`, `splice` or `bump`. See [Advanced: HTTPS Caching (SSL-Bump)](#advanced-https-caching-ssl-bump). |
 | `LOG_ROTATE_AT` | `00:00` | Daily log rotation time (`HH:MM`) or `off`. See [Operations](#operations). |
+| `LOG_ROTATE_KEEP` | `14` | Old files kept per log (`.0` up to `.N-1`), 1–999. |
 | `SQUID_PORT` | `13128` | Explicit proxy port that clients configure. Published on the host under the same number; the SquidStats panel uses it. See [Ports](#ports). |
 | `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT` | `13129`, `13130` | Transparent mode: ports that TCP 80 / 443 are redirected to. `iptables-intercept.example.sh` reads them from `.env` too. See [Ports](#ports). |
 | `SQUID_DATA_DIR` | `./data` | Host directory for the disk cache, for example on another disk. |
@@ -571,7 +572,7 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 | Container output | `docker logs Squad-Proxy` |
 | Access / cache logs | `logs/access.log`, `logs/access_custom.log`, `logs/cache.log` |
 | Build the image | `./build-squid-docker-image.sh` (it asks before pushing to Docker Hub) |
-| Rotate the logs now | `docker exec Squad-Proxy squid-openssl -k rotate` |
+| Rotate the logs now | `docker exec Squad-Proxy logrotate -f -s /var/log/squid/.logrotate.status /etc/squid/logrotate.conf` |
 
 **Start scripts:** each runs `docker compose ... up -d --remove-orphans` with the files of one setup, from any directory. `--remove-orphans` removes a SquidStats container left from another setup.
 
@@ -584,7 +585,11 @@ Then install the new `squid-ca.crt` on every client and remove the old CA from t
 
 The scripts do not apply iptables rules (transparent mode, see [Transparent Mode](#transparent-mode-intercept)) or create `.env` and `squidstats.env` (panel, see [Monitoring](#monitoring-squidstats-optional)).
 
-**Log rotation:** the container rotates `access.log`, `access_custom.log` and `cache.log` once a day at `LOG_ROTATE_AT` in `.env` (default `00:00`, in the container's time zone, `TIMEZONE`). The current file becomes `.0`, older files move up one number, and `logfile_rotate 14` in `squid.conf` keeps 14 old files (`.0`–`.13`); the oldest is deleted. Old files are not compressed. `LOG_ROTATE_AT=off` turns the schedule off, for example when the host's logrotate runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotating logs` in `docker logs`.
+**Log rotation:** logrotate in the container rotates the logs in `logs/` (`*.log`: `access.log`, `access_custom.log`, `cache.log`) once a day. cron runs it at `LOG_ROTATE_AT` in `.env` (default `00:00`, in the container's time zone, `TIMEZONE`). The current file becomes `.0`, older files move up one number, and `LOG_ROTATE_KEEP` (default 14) old files are kept (`.0`–`.13`); the oldest is deleted. Old files are not compressed. After renaming, logrotate runs `squid-openssl -k rotate`, which makes Squid reopen its logs; this needs `logfile_rotate 0` in `squid.conf` (otherwise Squid would rename the files a second time, and the container exits with an error).
+
+logrotate rotates at most once per calendar day and records the last rotation in `logs/.logrotate.status`, so the date survives a recreated container. It also runs at each container start: if the container was down at `LOG_ROTATE_AT`, the missed rotation happens at the next start. On the first start without the state file it only records the date, so the first rotation is on the next day. Because the check is per calendar day, a rotation at start or by hand (`logrotate -f`, see the table above) also counts for that day, and the scheduled one is then skipped until the next day.
+
+`LOG_ROTATE_AT=off` turns the schedule off (no cron, no rotation at start), for example when the host's logrotate renames the files and runs `squid-openssl -k rotate` instead. Apply a change with `docker compose up -d`. Each rotation prints `Rotated logs` in `docker logs`; logrotate's errors appear there as well.
 
 **Access logs:** `squid.conf` has two `access_log` lines, so every request is written to both files:
 
@@ -710,7 +715,7 @@ uv run pytest tests/test_off.py  # one file
 | `test_config.py` | Script syntax. Validity of `docker-compose.yaml`, the intercept override (host network, no ports), the SquidStats overlay (shared network, panel port on 127.0.0.1 only by default, no `EXPOSE`; `SQUIDSTATS_PORT`, `SQUIDSTATS_PUBLISH_HOST` and `SQUIDSTATS_DATA_DIR` are used; with the intercept override: no published ports and the chosen listen address) and the test override. Without `.env` the settings take their defaults, equal to `.env.template`, and values in an env file reach the Squid service, including `SQUID_PORT` (published as the same number, and the panel's port) and the cache and log directories (also the panel's log mount); a name instead of a path stops with `refers to undefined volume`. One `SQUIDSTATS_VERSION` names both the built release and the image tag, and the overlay stops without it. The local files (`.env`, `squidstats.env`, `squidstats-data/`) and the CA and CRL files in `certs/` are ignored by git. |
 | `test_ca.py` | `generate-ca.sh`: CA extensions, key mode `600`, validity of at least 10 years, refuses to overwrite. |
 | `test_crl.py` | `generate-crl.sh`, also as run by `generate-ca.sh`: exactly the six files in `certs/`; a DER CRL that verifies against the CA, names its key and has number 1 and, by default, a `nextUpdate` just before the CA's expiry (a longer number of days warns); `ca.sha256` holds the CA's fingerprint; file modes. Renewal keeps the CA and the revocation records (a test revocation stays listed), increments the CRL number and leaves no work files. An existing CA without CRL files gets them. An existing database without `ca.sha256` is continued once its CRL verifies against the CA. Refused, with nothing changed: a partial database, a database of another CA, a database without `ca.sha256` and without a CRL of this CA, invalid days, a missing CA, a CA without `cRLSign`, a CA key that does not match; `generate-ca.sh` refuses while CRL files of a previous CA remain. |
-| `test_errors.py` | An invalid `SSL_BUMP_MODE` or `LOG_ROTATE_AT`, an invalid port (out of range, not a number) in any of the three port settings, two equal ports, and `bump` without a CA, all exit with a clear message. |
+| `test_errors.py` | An invalid `SSL_BUMP_MODE`, `LOG_ROTATE_AT` or `LOG_ROTATE_KEEP`, an invalid port (out of range, not a number) in any of the three port settings, two equal ports, and `bump` without a CA, all exit with a clear message. |
 | `test_off.py` | Starts without a CA. HTTP is cached. HTTPS is tunneled with the real certificate. A request is logged in both `access.log` (standard format) and `access_custom.log` (custom format). `reconfigure` works. The cache manager (`mgr:info`) answers from localhost only. |
 | `test_bump.py` | A client without the CA is rejected. HTTPS is decrypted and cached. An invalid origin certificate gives 503. The splice list wins. |
 | `test_splice.py` | Only the bump list is decrypted. |
@@ -718,7 +723,7 @@ uv run pytest tests/test_off.py  # one file
 | `test_intercept.py` | `iptables-intercept.example.sh` in `off` and `bump` modes: gateway clients and local traffic are intercepted and cached, direct access to the intercept ports is blocked, and `BYPASS_DST` destinations (127.0.0.1 by default) are not intercepted. |
 | `test_intercept_ports.py` | Non-default ports from `.env`: Squid listens on them, `iptables-intercept.example.sh` reads them from a `.env` (defaults without one; the environment takes precedence) and redirects to them, and a gateway client is intercepted. Invalid or equal ports stop the script before any rule is added. |
 | `test_policy_route.py` | `iptables-policy-route.example.sh`: a client with no proxy settings behind a gateway container reaches a separate Squid container, with Squid on the client LAN (`off`, `bump`) and on its own network (`off`). Squid sees the client's own address, logs `ORIGINAL_DST` and caches. Also the rule order, the `BYPASS_DST` default and `none`, that a re-run replaces the rules, `status` (including a missing `ip_forward`) and `remove`, and that invalid values stop the script before any rule is added. |
-| `test_logrotate.py` | `squid-openssl -k rotate` works while Squid runs in the foreground, and the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes). |
+| `test_logrotate.py` | logrotate renames the logs and Squid, running in the foreground, reopens them; a missed day is rotated at start, and only once; the daily rotation runs at the `LOG_ROTATE_AT` time (the test waits for it, up to about 2 minutes); `LOG_ROTATE_KEEP` old files are kept; `off` starts no cron; with the schedule on, a `squid.conf` without `logfile_rotate 0` exits with an error. |
 | `test_restart.py` | After Squid is killed without a clean shutdown (as on a Windows reboot or a Docker Desktop restart), the same container starts again and serves requests: the leftover PID file does not stop it. |
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
 | `test_squidstats.py` (marker `squidstats`) | The SquidStats overlay with the real Squid service: the panel answers, reads the cache manager without being denied and logs no errors, PDF reports can be rendered, `SQUIDSTATS_LISTEN_HOST=127.0.0.1` keeps the panel to the shared network namespace, another `SQUIDSTATS_PORT` moves the panel, and the cache manager stays closed to other clients. The first run builds the image from GitHub (about 2 minutes). |
@@ -754,6 +759,7 @@ The script refuses a version that is not `major.minor.patch`, that is not higher
 |---|---|
 | Container exits: `ERROR: SSL_BUMP_MODE must be 'off', 'splice' or 'bump'` | Fix the value in `.env`. |
 | Container exits: `ERROR: LOG_ROTATE_AT must be HH:MM (00:00-23:59) or 'off'` | Use two-digit hours, for example `03:00`, not `3:00`. |
+| Container exits: `ERROR: LOG_ROTATE_AT needs 'logfile_rotate 0' in squid.conf` | Your `squid.conf` was copied from an older template. Set `logfile_rotate 0` in it (see `squid.conf.template`) and run `docker compose up -d`. |
 | Container exits: `ERROR: SQUID_PORT must be a port number 1-65535` (or `SQUID_INTERCEPT_HTTP_PORT`, `SQUID_INTERCEPT_HTTPS_PORT`) | Fix that value in `.env`: a number without leading zeros. |
 | Container exits: `ERROR: SQUID_PORT, SQUID_INTERCEPT_HTTP_PORT and SQUID_INTERCEPT_HTTPS_PORT must be different` | Give the three ports different numbers in `.env`. |
 | Container exits: `ERROR: /etc/squid/certs/squid-ca.crt not found` | `splice`/`bump` need the CA. Run `./generate-ca.sh`, or set `SSL_BUMP_MODE=off`. |
