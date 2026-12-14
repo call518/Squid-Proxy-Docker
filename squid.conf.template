@@ -59,11 +59,24 @@ http_access deny to_linklocal
 # Include other configs
 include /etc/squid/conf.d/*.conf
 
-# Allow specipic destination ips and domains
+# Allow specific destination IPs and domains
 #acl allow_dst_ips dst "/etc/squid/dst-ips.txt"
 #acl allow_dst_domains dstdomain "/etc/squid/dst-domains.txt"
 #http_access allow allow_dst_ips
 #http_access allow allow_dst_domains
+
+# Allow Squid internal certificate fetching (SSL-Bump)
+acl cert_fetch transaction_initiator certificate-fetching
+
+# Prevent certificate fetching from accessing private networks
+acl cert_private_dst dst 10.0.0.0/8
+acl cert_private_dst dst 172.16.0.0/12
+acl cert_private_dst dst 192.168.0.0/16
+acl cert_private_dst dst 100.64.0.0/10
+acl cert_private_dst dst fc00::/7
+
+http_access deny cert_fetch cert_private_dst
+http_access allow cert_fetch
 
 # Allow localnet
 http_access allow localnet
