@@ -71,6 +71,10 @@ http_access allow localnet
 # Deny all other connections
 http_access deny all
 
+# Allow HTTP protocol upgrade for WebSocket
+http_upgrade_request_protocols websocket allow localnet
+http_upgrade_request_protocols WebSocket allow localnet
+
 # Ports and SSL-Bump (mode specific)
 # Ports, all set in .env: SQUID_PORT (default 13128) explicit proxy,
 # SQUID_INTERCEPT_HTTP_PORT / SQUID_INTERCEPT_HTTPS_PORT (13129 / 13130)
