@@ -4,6 +4,14 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.1.6](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.5...1.1.6) - 2026-12-14
+
+- Rotate Squid logs with logrotate and cron, catching up missed days at start ([32ac754](https://github.com/call518/Squid-Proxy-Docker/commit/32ac75412bd7d8524a90d131bd77b4f7a595eb1e))
+- Splice Windows telemetry hosts v10/v20.events.data.microsoft.com ([c4e53d7](https://github.com/call518/Squid-Proxy-Docker/commit/c4e53d715f7d5bda784b475304785b0c3f2decc6))
+- Allow SSL-Bump certificate fetching, blocking private destinations ([cb6c284](https://github.com/call518/Squid-Proxy-Docker/commit/cb6c284958c591fd139208e3aafb9061819935c7))
+- Allow WebSocket upgrade for localnet clients in squid.conf.template ([e3b5069](https://github.com/call518/Squid-Proxy-Docker/commit/e3b5069ba8556514637cea47878a76f6bae49d58))
+- Add CRL generation for Windows Schannel clients (generate-crl.sh) ([29dae26](https://github.com/call518/Squid-Proxy-Docker/commit/29dae260b5eddbd81d27a0382a44a715d623d093))
+
 ## [1.1.5](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.4...1.1.5) - 2026-12-13
 
 - Allow CONNECT to port 80 and splice it in SSL Bump mode (e.g. Mihomo) ([2fc7b45](https://github.com/call518/Squid-Proxy-Docker/commit/2fc7b4580f2f6d8a577146d04d7fb73482e24b82))
