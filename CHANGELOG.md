@@ -4,6 +4,10 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.1.8](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.7...1.1.8) - 2026-12-15
+
+- Unify list file names, reorganize custom ACL rules and name the test project ([04fe0ba](https://github.com/call518/Squid-Proxy-Docker/commit/04fe0ba3290579378edc4c6b6f996436e7adbf67))
+
 ## [1.1.7](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.6...1.1.7) - 2026-12-15
 
 - Allow all destination ports to private networks and Tailscale ([3fd618a](https://github.com/call518/Squid-Proxy-Docker/commit/3fd618aa56784f53edaa55827aa7b0feb413301a))
