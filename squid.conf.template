@@ -24,6 +24,12 @@ acl Safe_ports port 443				# https
 #acl Safe_ports port 777				# multiling http
 #acl Safe_ports port 1025-65535		# unregistered ports
 
+# Private Networks and Tailscale (Destination)
+acl internal_dst dst 10.0.0.0/8                 # RFC 1918
+acl internal_dst dst 172.16.0.0/12              # RFC 1918
+acl internal_dst dst 192.168.0.0/16             # RFC 1918
+acl internal_dst dst 100.64.0.0/10              # RFC 6598 (Tailscale)
+
 # Sites on non-standard ports (explicit proxy mode, port SQUID_PORT in .env).
 # By default only HTTPS:443 and HTTP:80 are allowed; other ports are denied
 # (TCP_DENIED / 403). To allow one, uncomment and adjust BOTH lines of a pair.
@@ -48,9 +54,10 @@ http_access allow localhost manager
 #http_access allow localnet manager
 http_access deny manager
 
-# Deny not Safe_ports and Non-CONNECT SSL_ports
-http_access deny !Safe_ports
-http_access deny CONNECT !SSL_ports
+# Restrict destination ports for external networks only.
+# Allow all destination ports for private networks and Tailscale.
+http_access deny !Safe_ports !internal_dst
+http_access deny CONNECT !SSL_ports !internal_dst
 
 # Protect internal services
 http_access deny to_localhost
