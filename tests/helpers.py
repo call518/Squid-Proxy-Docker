@@ -22,6 +22,9 @@ PROXY_HOST = SERVICE
 # Tests run with the default ports (13128, 13129, 13130) unless a test sets others.
 PROXY = f"http://{PROXY_HOST}:13128"
 CLIENT_IMAGE = "squid-proxy-test-client"
+# Compose project of the test stack: one name, so leftovers are easy to spot.
+# Two test sessions must not run at the same time.
+TEST_PROJECT = "test-squid-proxy-docker"
 
 URL_HTTP = "http://deb.debian.org/debian/README"
 URL_HTTPS = "https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"

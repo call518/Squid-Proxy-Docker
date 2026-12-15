@@ -1,9 +1,9 @@
 # Access Control Lists (ACLs)
 acl localnet src 127.0.0.0/8			# ACL: Localhost(127.0.0.0/8) 허용
 #acl localnet src 0.0.0.0/8				# RFC 1122 "this" network (LAN) --> 불필요(무의미)
+acl localnet src 169.254.0.0/16			# RFC 3927 link-local (directly plugged) machines
 acl localnet src 10.0.0.0/8				# RFC 1918 local private network (LAN)
 acl localnet src 100.64.0.0/10			# RFC 6598 shared address space (CGN)
-acl localnet src 169.254.0.0/16			# RFC 3927 link-local (directly plugged) machines
 acl localnet src 172.16.0.0/12			# RFC 1918 local private network (LAN)
 acl localnet src 192.168.0.0/16			# RFC 1918 local private network (LAN)
 acl localnet src fc00::/7				# RFC 4193 local private network range
@@ -23,12 +23,6 @@ acl Safe_ports port 443				# https
 #acl Safe_ports port 591				# filemaker
 #acl Safe_ports port 777				# multiling http
 #acl Safe_ports port 1025-65535		# unregistered ports
-
-# Private Networks and Tailscale (Destination)
-acl internal_dst dst 10.0.0.0/8                 # RFC 1918
-acl internal_dst dst 172.16.0.0/12              # RFC 1918
-acl internal_dst dst 192.168.0.0/16             # RFC 1918
-acl internal_dst dst 100.64.0.0/10              # RFC 6598 (Tailscale)
 
 # Sites on non-standard ports (explicit proxy mode, port SQUID_PORT in .env).
 # By default only HTTPS:443 and HTTP:80 are allowed; other ports are denied
@@ -54,35 +48,65 @@ http_access allow localhost manager
 #http_access allow localnet manager
 http_access deny manager
 
+# Protect internal services
+http_access deny to_localhost
+http_access deny to_linklocal
+
+# Private Networks and Tailscale (Destination)
+acl internal_dst dst 10.0.0.0/8                 # RFC 1918
+acl internal_dst dst 172.16.0.0/12              # RFC 1918
+acl internal_dst dst 192.168.0.0/16             # RFC 1918
+acl internal_dst dst 100.64.0.0/10              # RFC 6598 (Tailscale)
+
+#########################################################
+### Custom Rules ########################################
+#########################################################
+# Before the Safe_ports/SSL_ports rules below: an allow placed after them
+# cannot open other ports, and localnet is allowed on 80/443 anyway.
+# Keep deny rules first, so the allow rules after them cannot bypass them.
+
+# Trusted Destination IPs (all ports); also from ips.list (one per line)
+#acl trusted_ips_any dst 203.0.113.30/32
+#acl trusted_ips_any dst "/etc/squid/ips.list"
+#http_access allow localnet trusted_ips_any
+
+# Trusted Destination Domains (all ports); also from domains.list
+#acl trusted_domains_any dstdomain -n .example.net
+#acl trusted_domains_any dstdomain -n "/etc/squid/domains.list"
+#http_access allow localnet trusted_domains_any
+
+# Trusted Destination IPs and Ports
+#acl trusted_ips dst 203.0.113.10/32
+#acl trusted_ips dst 203.0.113.20/32
+#acl trusted_ips_port port 5000 8080 8443
+#http_access allow localnet trusted_ips trusted_ips_port
+
+# Trusted Destination Domains and Ports
+#acl trusted_domains dstdomain -n .example.com
+#acl trusted_domains_port port 8080 8443
+#http_access allow localnet trusted_domains trusted_domains_port
+
+# Trusted Ports (all destinations): add the port to Safe_ports (and to
+# SSL_ports for HTTPS) under "Sites on non-standard ports" above.
+### End of Custom Rules #################################
+
 # Restrict destination ports for external networks only.
 # Allow all destination ports for private networks and Tailscale.
 http_access deny !Safe_ports !internal_dst
 http_access deny CONNECT !SSL_ports !internal_dst
 
-# Protect internal services
-http_access deny to_localhost
-http_access deny to_linklocal
-
 # Include other configs
 include /etc/squid/conf.d/*.conf
-
-# Allow specific destination IPs and domains
-#acl allow_dst_ips dst "/etc/squid/dst-ips.txt"
-#acl allow_dst_domains dstdomain "/etc/squid/dst-domains.txt"
-#http_access allow allow_dst_ips
-#http_access allow allow_dst_domains
 
 # Allow Squid internal certificate fetching (SSL-Bump)
 acl cert_fetch transaction_initiator certificate-fetching
 
 # Prevent certificate fetching from accessing private networks
-acl cert_private_dst dst 10.0.0.0/8
-acl cert_private_dst dst 172.16.0.0/12
-acl cert_private_dst dst 192.168.0.0/16
-acl cert_private_dst dst 100.64.0.0/10
-acl cert_private_dst dst fc00::/7
+# (internal_dst above, plus IPv6 ULA)
+acl ula_dst dst fc00::/7                        # RFC 4193
 
-http_access deny cert_fetch cert_private_dst
+http_access deny cert_fetch internal_dst
+http_access deny cert_fetch ula_dst
 http_access allow cert_fetch
 
 # Allow localnet
@@ -118,6 +142,10 @@ access_log daemon:/var/log/squid/access_custom.log custom_logformat
 cache_mem 2048 MB
 maximum_object_size_in_memory 32 MB
 maximum_object_size 128 MB
+# Disk Cache Storage Type
+# ufs  : Synchronous disk I/O
+# aufs : Asynchronous disk I/O using POSIX threads
+# (Note) Both ufs and aufs require single-worker mode. (workers 1)
 cache_dir ufs /var/spool/squid 10240 16 256
 
 # Refresh Patterns

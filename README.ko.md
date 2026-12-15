@@ -92,7 +92,7 @@ HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설�
 | `.dockerignore` | 이미지 빌드에 `Dockerfile`만 보내므로 `certs/`, `.env` 등 로컬 파일은 빌더에 전달되지 않습니다. 이미지는 빌드 컨텍스트에서 파일을 복사하지 않습니다. |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
-| `domains.list`, `ips.list`, `domains.txt` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
+| `domains.list`, `ips.list` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
 
 ## 설정 (`.env`)
 
@@ -710,7 +710,7 @@ uv run pytest -m "not clients and not squidstats"   # 클라이언트 이미지 
 uv run pytest tests/test_off.py  # 파일 하나만
 ```
 
-**격리:** 실행마다 별도의 Compose 프로젝트와 네트워크, 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 테스트는 로컬 `squid.conf`와 `.env`가 아니라 `squid.conf.template`과 `.env.template`을 씁니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
+**격리:** 테스트는 전용 Compose 프로젝트 `test-squid-proxy-docker`와 전용 네트워크(이름이 `test-squid-proxy-docker-`로 시작), 임시 캐시·로그·CA·도메인 목록을 쓰며, 호스트 포트를 공개하지 않습니다. 실행을 시작할 때 중단된 이전 실행이 이 이름들로 남긴 것을 먼저 지우므로, 테스트를 동시에 두 개 실행하지 마세요. 테스트는 로컬 `squid.conf`와 `.env`가 아니라 `squid.conf.template`과 `.env.template`을 씁니다. 실행 중인 `Squad-Proxy`, 저장소의 `certs/`·`data/`·`logs/`, 호스트 iptables는 건드리지 않습니다. 컨테이너와 네트워크는 끝나면 삭제됩니다.
 
 | 파일 | 확인하는 내용 |
 |---|---|

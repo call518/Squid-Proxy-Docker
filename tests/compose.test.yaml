@@ -18,8 +18,8 @@ services:
     networks: [sqt]
     volumes:
       - ${SQT_SQUID_CONF}:/etc/squid/squid.conf:ro
-      - ${SQT_BUMP_LIST}:/etc/squid/ssl-bump-domains.txt:ro
-      - ${SQT_SPLICE_LIST}:/etc/squid/ssl-splice-domains.txt:ro
+      - ${SQT_BUMP_LIST}:/etc/squid/ssl-bump-domains.list:ro
+      - ${SQT_SPLICE_LIST}:/etc/squid/ssl-splice-domains.list:ro
       - ${SQT_CERTS}:/etc/squid/certs:ro
       - ${SQT_DATA}:/var/spool/squid
       - ${SQT_TMP}/logs:/var/log/squid

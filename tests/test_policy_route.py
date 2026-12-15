@@ -80,7 +80,10 @@ def routed(request: pytest.FixtureRequest, squid: Squid, certs: Path) -> Iterato
     lan = squid.network if layout == "lan" else f"{squid.project}-lan"
     networks = [wan] if layout == "lan" else [wan, lan]
     gateway = f"{squid.project}-gw"
+    # Fixed names: remove what an interrupted run left.
+    run(["docker", "rm", "-f", gateway])
     for network in networks:
+        run(["docker", "network", "rm", network])
         docker("network", "create", network)
     try:
         sysctls = [arg for value in GATEWAY_SYSCTLS for arg in ("--sysctl", value)]

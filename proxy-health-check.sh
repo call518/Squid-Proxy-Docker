@@ -287,7 +287,7 @@ if [[ -z $container ]]; then
 elif [[ $bump_mode != bump ]]; then
     check NA 'Splice 확인' "SSL_BUMP_MODE=$bump_mode (bump 모드에서만 해당)"
 else
-    splice=$(docker exec "$container" cat /etc/squid/ssl-splice-domains.txt 2>/dev/null \
+    splice=$(docker exec "$container" cat /etc/squid/ssl-splice-domains.list 2>/dev/null \
         | sed -e 's/#.*//' -e 's/[[:space:]]//g' | grep -v '^$') || splice=''
     hosts=$(grep -v '^[.]' <<<"$splice" | grep -E '^[A-Za-z0-9.-]+$' | head -n 10)
     wild=$(grep -c '^[.]' <<<"$splice")

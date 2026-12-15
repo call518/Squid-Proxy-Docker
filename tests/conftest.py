@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import shutil
-import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from helpers import CLIENT_IMAGE, REPO_DIR, Squid, build_client_image, run
+from helpers import CLIENT_IMAGE, REPO_DIR, TEST_PROJECT, Squid, build_client_image, run
 
 
 @pytest.fixture(scope="session")
@@ -34,9 +32,10 @@ def client_image() -> None:
 @pytest.fixture(scope="session")
 def squid(workspace: Path, client_image: None) -> Iterator[Squid]:
     """The compose stack (not started); tests call start()/start_expect_exit()."""
-    project = f"sqt{os.getpid()}{uuid.uuid4().hex[:6]}"
-    stack = Squid(project=project, network=f"{project}-net", tmp=workspace)
+    stack = Squid(project=TEST_PROJECT, network=f"{TEST_PROJECT}-net", tmp=workspace)
     stack.configure("off")
+    # A fixed project name: first remove what an interrupted run left under it.
+    stack.down()
     yield stack
     stack.down()
 

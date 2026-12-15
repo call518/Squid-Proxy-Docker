@@ -92,7 +92,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `.dockerignore` | Sends only `Dockerfile` to the image build, so `certs/`, `.env` and the other local files never reach the builder. The image copies no files from the build context. |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
 | `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
-| `domains.list`, `ips.list`, `domains.txt` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
+| `domains.list`, `ips.list` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
 
 ## Settings (`.env`)
 
@@ -708,7 +708,7 @@ uv run pytest -m "not clients and not squidstats"   # skip the client-image and 
 uv run pytest tests/test_off.py  # one file
 ```
 
-**Isolation:** each run uses its own Compose project and network, temporary cache, logs, CA and domain lists, and publishes no host ports. The tests use `squid.conf.template` and `.env.template`, not your local `squid.conf` and `.env`. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
+**Isolation:** the tests use their own Compose project, `test-squid-proxy-docker`, and its own networks (names starting with `test-squid-proxy-docker-`), temporary cache, logs, CA and domain lists, and publish no host ports. A run first removes what an interrupted run left under these names, so do not run two test sessions at the same time. The tests use `squid.conf.template` and `.env.template`, not your local `squid.conf` and `.env`. It does not touch a running `Squad-Proxy`, the repository's `certs/`, `data/` and `logs/`, or the host's iptables. Containers and networks are removed afterwards.
 
 | File | What it checks |
 |---|---|
