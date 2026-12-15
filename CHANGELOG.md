@@ -4,6 +4,11 @@ Generated from Git history by `python scripts/generate_changelog.py`.
 Each release lists its non-merge commits, newest first, except commits
 that change only CHANGELOG.md; dates are tag dates in UTC.
 
+## [1.1.7](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.6...1.1.7) - 2026-12-15
+
+- Allow all destination ports to private networks and Tailscale ([3fd618a](https://github.com/call518/Squid-Proxy-Docker/commit/3fd618aa56784f53edaa55827aa7b0feb413301a))
+- Add proxy-health-check.sh and a Windows certificate event check ([3e88d34](https://github.com/call518/Squid-Proxy-Docker/commit/3e88d34a2e1b363f27f2db307ead20012bef2595))
+
 ## [1.1.6](https://github.com/call518/Squid-Proxy-Docker/compare/1.1.5...1.1.6) - 2026-12-14
 
 - Rotate Squid logs with logrotate and cron, catching up missed days at start ([32ac754](https://github.com/call518/Squid-Proxy-Docker/commit/32ac75412bd7d8524a90d131bd77b4f7a595eb1e))
