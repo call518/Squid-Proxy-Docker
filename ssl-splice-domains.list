@@ -11,3 +11,6 @@
 # Microsoft Windows Diagnostics and Telemetry
 v10.events.data.microsoft.com
 v20.events.data.microsoft.com
+
+# Microsoft Store (*.mp.microsoft.com: catalog, licensing, downloads)
+.mp.microsoft.com
