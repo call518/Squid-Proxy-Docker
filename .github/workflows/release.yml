@@ -27,16 +27,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      # uv installs the test tools from uv.lock, which Dependabot keeps updated.
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.12.x"
-      - name: Install release test tools
-        run: pip install pytest==9.2.0
+          python-version: "3.12"
       - name: Test release automation
         run: >-
-          python -m pytest -q tests/test_changelog.py tests/test_release.py
-          tests/test_publish_release.py
+          uv run --locked python -m pytest -q tests/test_changelog.py
+          tests/test_release.py tests/test_publish_release.py
       - name: Generate CHANGELOG.md
-        run: python scripts/generate_changelog.py "$RELEASE_TAG"
+        run: uv run --locked python scripts/generate_changelog.py "$RELEASE_TAG"
       - name: Publish Release with Commit Messages
-        run: python -m scripts.publish_release "$RELEASE_TAG" CHANGELOG.md
+        run: >-
+          uv run --locked python -m scripts.publish_release "$RELEASE_TAG"
+          CHANGELOG.md
