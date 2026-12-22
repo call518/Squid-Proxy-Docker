@@ -91,7 +91,7 @@ HTTPS 처리 방식은 `.env`의 `SSL_BUMP_MODE`로 정합니다([설정](#설�
 | `Dockerfile`, `build-squid-docker-image.sh` | `call518/squid-openssl` 이미지를 빌드합니다(Ubuntu 26.04 + `squid-openssl`). |
 | `.dockerignore` | 이미지 빌드에 `Dockerfile`만 보내므로 `certs/`, `.env` 등 로컬 파일은 빌더에 전달되지 않습니다. 이미지는 빌드 컨텍스트에서 파일을 복사하지 않습니다. |
 | `tests/`, `pyproject.toml`, `uv.lock` | 통합 테스트(pytest, uv로 관리). [테스트](#테스트) 참고 |
-| `scripts/generate_changelog.py`, `CHANGELOG.md` | Git 태그로 생성하는 릴리스 노트. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
+| `.github/workflows/release.yml`, `scripts/generate_changelog.py`, `scripts/publish_release.py`, `scripts/check_release.py` | push한 태그마다 GitHub Release를 만들고, Git 태그로 생성한 `CHANGELOG.md`를 첨부. [릴리스와 CHANGELOG](#릴리스와-changelog) 참고 |
 | `domains.list`, `ips.list` | 현재 설정에서는 쓰이지 않습니다. `squid.conf`에서 해당 ACL이 주석 처리되어 있습니다. |
 
 ## 설정 (`.env`)
@@ -730,30 +730,26 @@ uv run pytest tests/test_off.py  # 파일 하나만
 | `test_clients.py` (마커 `clients`) | README의 클라이언트 절차를 실제 이미지에서 확인: Ubuntu(`update-ca-certificates`, apt 프록시), Rocky 9(`update-ca-trust`, dnf 프록시), Node.js(`NODE_EXTRA_CA_CERTS`), Python(`PIP_CERT`, `REQUESTS_CA_BUNDLE`), Java(`keytool`). 이미지 약 1.5 GB를 내려받습니다. |
 | `test_squidstats.py` (마커 `squidstats`) | 실제 Squid 서비스와 SquidStats overlay: 패널이 응답함, 캐시 관리자를 거부당하지 않고 읽음, 오류 로그가 없음, PDF 보고서를 만들 수 있음, `SQUIDSTATS_LISTEN_HOST=127.0.0.1`이면 공유 네트워크 안에서만 패널에 접속됨, 다른 `SQUIDSTATS_PORT`를 주면 패널 포트가 옮겨짐, 다른 클라이언트에게는 캐시 관리자가 여전히 닫혀 있음. 첫 실행은 GitHub에서 이미지를 빌드합니다(약 2분). |
 | `test_changelog.py` | 가짜 Git 이력으로 `scripts/generate_changelog.py` 확인 (Docker 불필요) |
+| `test_release.py` | `scripts/check_release.py`: 허용하는 태그 형식, wheel과 source distribution의 이름(`pyproject.toml`에서 읽음)·버전 검사 (Docker 불필요) |
+| `test_publish_release.py` | 가짜 `git`·`gh` 명령으로 `scripts/publish_release.py` 확인: 릴리스 노트, 이전 릴리스 기준, asset, 게시를 멈추는 검사 (Docker 불필요) |
 
 다루지 않는 것: 컨테이너로 실행할 수 없는 Windows, macOS, Firefox, 그리고 실제 호스트에서 `network_mode: host`로 띄우는 경우. 정책 라우팅 테스트는 별도 장비나 VM이 아니라 Docker 네트워크 위의 컨테이너로 합니다.
 
 ## 릴리스와 CHANGELOG
 
-`CHANGELOG.md`는 `scripts/generate_changelog.py`가 Git 이력으로 생성합니다.
+`CHANGELOG.md`는 Git에 두지 않습니다. 태그를 GitHub에 push하면 workflow `.github/workflows/release.yml`이 `scripts/generate_changelog.py`로 그 태그 기준의 `CHANGELOG.md`를 생성하고, `scripts/publish_release.py`가 만드는 해당 태그의 GitHub Release에 첨부합니다. Docker 이미지는 지금처럼 `build-squid-docker-image.sh`로 직접 빌드하고 push합니다.
 
-- **릴리스**는 숫자 `major.minor.patch` 형식의 태그입니다(예: `1.1.0`).
-- 각 릴리스에는 merge가 아닌 커밋이 최신순으로 나열됩니다. `CHANGELOG.md`만 바꾼 커밋은 제외됩니다.
-- 마지막 태그 이후의 커밋은 다음 버전을 인자로 줄 때만 포함됩니다.
-- 날짜는 태그 날짜(UTC)입니다. 링크는 `origin` 원격 저장소의 GitHub 주소를 가리킵니다.
+- **릴리스**는 `1.1.0` 같은 태그입니다. `scripts/check_release.py`는 `v1.1.0`과 pre-release `1.1.0a1`, `1.1.0b1`, `1.1.0rc1`도 허용하며, pre-release는 GitHub pre-release로 게시됩니다. 그 밖의 태그는 workflow가 릴리스를 만들지 않고 실패합니다.
+- `CHANGELOG.md`에는 push한 태그까지의 릴리스 태그마다 한 섹션이 최신순으로 들어갑니다. 각 섹션에는 merge가 아닌 커밋이 최신순으로 나열되며, `CHANGELOG.md`만 바꾼 커밋은 제외됩니다. 날짜는 태그 날짜(UTC)입니다. 링크는 `origin` 원격 저장소의 GitHub 주소를 가리킵니다.
+- 릴리스 노트에는 마지막으로 게시된 GitHub Release 이후의 전체 커밋 메시지가 들어갑니다(첫 릴리스는 전체 이력). 이미 있는 릴리스는 바꾸지 않습니다.
 
 **새 버전 릴리스** (예: `1.1.0`):
 
 ```bash
-uv run python scripts/generate_changelog.py 1.1.0   # 태그 없는 커밋으로 1.1.0 항목 추가
-git add CHANGELOG.md && git commit -m "Update CHANGELOG for 1.1.0"
-git tag 1.1.0
-git push origin main 1.1.0
+git tag -a 1.1.0 -m 1.1.0 && git push origin 1.1.0
 ```
 
-**기존 태그만으로 다시 생성:** `uv run python scripts/generate_changelog.py`
-
-`major.minor.patch` 형식이 아니거나, 마지막 태그보다 높지 않거나, 마지막 태그 이후 새 커밋이 없는 버전은 거부합니다.
+**로컬에서 `CHANGELOG.md` 생성** (이미 있는 태그): `uv run python scripts/generate_changelog.py 1.1.0`. 태그 없이 실행하면 도움말만 출력하고 아무것도 쓰지 않습니다. 이 파일은 커밋하지 않습니다. `.gitignore`가 제외합니다.
 
 ## 문제 해결
 

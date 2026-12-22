@@ -1,0 +1,42 @@
+name: GitHub Release on Tag
+
+on:
+  push:
+    tags: ["*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: github-release-${{ github.repository }}
+      cancel-in-progress: false
+      queue: max
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check Out Tagged Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.x"
+      - name: Install release test tools
+        run: pip install pytest==9.2.0
+      - name: Test release automation
+        run: >-
+          python -m pytest -q tests/test_changelog.py tests/test_release.py
+          tests/test_publish_release.py
+      - name: Generate CHANGELOG.md
+        run: python scripts/generate_changelog.py "$RELEASE_TAG"
+      - name: Publish Release with Commit Messages
+        run: python -m scripts.publish_release "$RELEASE_TAG" CHANGELOG.md

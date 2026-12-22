@@ -91,7 +91,7 @@ The client mode (explicit or transparent) is independent of `SSL_BUMP_MODE`. Eve
 | `Dockerfile`, `build-squid-docker-image.sh` | Build the `call518/squid-openssl` image (Ubuntu 26.04 with `squid-openssl`). |
 | `.dockerignore` | Sends only `Dockerfile` to the image build, so `certs/`, `.env` and the other local files never reach the builder. The image copies no files from the build context. |
 | `tests/`, `pyproject.toml`, `uv.lock` | Integration tests (pytest, managed with uv). See [Tests](#tests). |
-| `scripts/generate_changelog.py`, `CHANGELOG.md` | Release notes generated from Git tags. See [Releases and CHANGELOG](#releases-and-changelog). |
+| `.github/workflows/release.yml`, `scripts/generate_changelog.py`, `scripts/publish_release.py`, `scripts/check_release.py` | GitHub Release for each pushed tag, with `CHANGELOG.md` generated from Git tags attached. See [Releases and CHANGELOG](#releases-and-changelog). |
 | `domains.list`, `ips.list` | Not used by the current configuration: the matching ACLs in `squid.conf` are commented out. |
 
 ## Settings (`.env`)
@@ -728,30 +728,26 @@ uv run pytest tests/test_off.py  # one file
 | `test_clients.py` (marker `clients`) | The README client steps in real images: Ubuntu (`update-ca-certificates`, apt proxy), Rocky 9 (`update-ca-trust`, dnf proxy), Node.js (`NODE_EXTRA_CA_CERTS`), Python (`PIP_CERT`, `REQUESTS_CA_BUNDLE`) and Java (`keytool`). Pulls about 1.5 GB of images. |
 | `test_squidstats.py` (marker `squidstats`) | The SquidStats overlay with the real Squid service: the panel answers, reads the cache manager without being denied and logs no errors, PDF reports can be rendered, `SQUIDSTATS_LISTEN_HOST=127.0.0.1` keeps the panel to the shared network namespace, another `SQUIDSTATS_PORT` moves the panel, and the cache manager stays closed to other clients. The first run builds the image from GitHub (about 2 minutes). |
 | `test_changelog.py` | `scripts/generate_changelog.py` against a faked Git history (no Docker needed). |
+| `test_release.py` | `scripts/check_release.py`: accepted tag forms, and the name (from `pyproject.toml`) and version checks of a wheel and source distribution (no Docker needed). |
+| `test_publish_release.py` | `scripts/publish_release.py` with faked `git` and `gh` commands: release notes, previous-release baseline, assets, and the checks that stop publication (no Docker needed). |
 
 Not covered: Windows, macOS and Firefox, which cannot run in containers, and starting with `network_mode: host` on a real host. The policy-routing tests use containers on Docker networks, not separate machines or VMs.
 
 ## Releases and CHANGELOG
 
-`CHANGELOG.md` is generated from Git history by `scripts/generate_changelog.py`:
+`CHANGELOG.md` is not kept in Git. When a tag is pushed to GitHub, the workflow `.github/workflows/release.yml` generates it for that tag with `scripts/generate_changelog.py` and attaches it to the tag's GitHub Release, created by `scripts/publish_release.py`. The Docker image is still built and pushed by hand with `build-squid-docker-image.sh`.
 
-- **Releases** are tags in numeric `major.minor.patch` form, e.g. `1.1.0`.
-- Each release lists its non-merge commits, newest first. Commits that change only `CHANGELOG.md` are left out.
-- Commits after the latest tag appear only when you pass the upcoming version.
-- Dates are tag dates in UTC. Links point to the GitHub repository of the `origin` remote.
+- **Releases** are tags such as `1.1.0`. `scripts/check_release.py` also accepts `v1.1.0` and pre-releases `1.1.0a1`, `1.1.0b1` and `1.1.0rc1`; a pre-release is published as a GitHub pre-release. For any other tag, the workflow fails without creating a release.
+- `CHANGELOG.md` holds one section per release tag up to and including the pushed tag, newest first. Each lists its non-merge commits, newest first. Commits that change only `CHANGELOG.md` are left out. Dates are tag dates in UTC. Links point to the GitHub repository of the `origin` remote.
+- The release notes list the full commit messages since the last published GitHub Release (the whole history for the first one). An existing release is left unchanged.
 
 **Releasing a new version** (example: `1.1.0`):
 
 ```bash
-uv run python scripts/generate_changelog.py 1.1.0   # adds a 1.1.0 section with the untagged commits
-git add CHANGELOG.md && git commit -m "Update CHANGELOG for 1.1.0"
-git tag 1.1.0
-git push origin main 1.1.0
+git tag -a 1.1.0 -m 1.1.0 && git push origin 1.1.0
 ```
 
-**Regenerating for existing tags only:** `uv run python scripts/generate_changelog.py`
-
-The script refuses a version that is not `major.minor.patch`, that is not higher than the latest tag, or that has no new commits since the latest tag.
+**Generating `CHANGELOG.md` locally** for an existing tag: `uv run python scripts/generate_changelog.py 1.1.0`. Without a tag the script only prints its help and writes nothing. Do not commit the file: `.gitignore` excludes it.
 
 ## Troubleshooting
 

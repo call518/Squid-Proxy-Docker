@@ -15,6 +15,9 @@ certs/*
 # Local Docker Compose settings, copied from .env.template
 /.env
 
+# Generated per release and attached to its GitHub Release (scripts/generate_changelog.py)
+/CHANGELOG.md
+
 # SquidStats (docker-compose.squidstats.yaml): local settings with secrets, database
 /squidstats.env
 /squidstats-data/
